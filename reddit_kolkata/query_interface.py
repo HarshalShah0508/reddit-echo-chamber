@@ -51,6 +51,15 @@ _FORBIDDEN_KEYWORDS = re.compile(
     re.IGNORECASE,
 )
 
+# DuckDB table functions/pragmas that can read outside the 5 registered views even from a
+# plain SELECT -- local files (read_csv/read_parquet/glob), SSRF via httpfs (same functions
+# with an http:// path), or internal catalog/env leakage (duckdb_*, getenv, current_setting).
+_FORBIDDEN_FUNCTIONS = re.compile(
+    r"\b(read_csv\w*|read_parquet|read_json\w*|read_text|read_blob|glob"
+    r"|sqlite_scan|postgres_scan|pragma_\w*|duckdb_\w*|getenv|current_setting)\s*\(",
+    re.IGNORECASE,
+)
+
 SCHEMA_PATH = config.PROCESSED_DIR / "DUCKDB_SCHEMA.md"
 
 _RESPONSE_SCHEMA = {
@@ -88,6 +97,11 @@ def _connect() -> duckdb.DuckDBPyConnection:
 
 def _build_system_prompt() -> str:
     schema_doc = SCHEMA_PATH.read_text()
+    current_slugs = sorted(p.name for p in config.RAW_DIR.iterdir() if p.is_dir())
+    schema_doc += (
+        "\n\nCurrently collected subreddits (authoritative -- overrides any specific "
+        f"subreddit names mentioned above): {', '.join(current_slugs)}."
+    )
     return (
         "You translate a natural-language question about Reddit Kolkata data into a "
         "single DuckDB SQL query.\n\n"
@@ -162,6 +176,8 @@ def validate_readonly(sql: str) -> None:
         raise ValueError(f"Query must start with SELECT or WITH, got: {stripped[:60]!r}")
     if _FORBIDDEN_KEYWORDS.search(stripped):
         raise ValueError(f"Query contains a disallowed keyword: {stripped!r}")
+    if _FORBIDDEN_FUNCTIONS.search(stripped):
+        raise ValueError(f"Query contains a disallowed function: {stripped!r}")
 
 
 def main() -> None:

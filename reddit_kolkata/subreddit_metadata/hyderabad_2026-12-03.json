@@ -1,0 +1,17 @@
+{
+  "subreddit": "hyderabad",
+  "collected_at": "2026-12-03T07:22:43.200805+00:00",
+  "source": "arcticshift_subreddits_search",
+  "created_utc": 1252979784,
+  "description": "A place for Hyderabadi redditors to hangout, discuss the city, exchange information about incoming events and whatever else strikes our fancy.\n\nstay hydrated and briyani-fied",
+  "about_markdown": "A place for Hyderabadi redditors to hang out, discuss the city, share information about upcoming events and whatever else strikes our fancy.\n\nAre you new to Hyderabad or looking for places to hangout/visit? **[Check out this thread.](https://old.reddit.com/r/hyderabad/comments/cgnf3p/if_someones_asks_you_what_all_places_do_we_have/)**\n\nThanks to /u/khan_stan for the beautiful subreddit header.",
+  "subscribers": 630584,
+  "subreddit_rank": null,
+  "rules": [],
+  "post_flairs": [],
+  "moderators": [],
+  "pinned_posts": [],
+  "moderator_announcements": [],
+  "raw_about_response": null,
+  "notes": "Reddit public about.json unreachable (HTTP 403 from this environment as of 2026-08-27). Rules unavailable: not on Reddit's subreddit object and Arctic Shift doesn't mirror the separate about/rules.json endpoint. Moderator list unavailable: not on Reddit's subreddit object and Arctic Shift doesn't mirror the separate about/moderators.json endpoint."
+}
