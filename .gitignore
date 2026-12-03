@@ -12,3 +12,8 @@ reddit_kolkata/raw/**/*.jsonl
 reddit_kolkata/parquet/
 reddit_kolkata/processed/notebook_exports/
 reddit_kolkata/notebooks/.ipynb_checkpoints/
+# Secrets
+.streamlit/secrets.toml
+.env.*
+*.pem
+*.key

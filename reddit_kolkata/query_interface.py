@@ -55,8 +55,10 @@ _FORBIDDEN_KEYWORDS = re.compile(
 # plain SELECT -- local files (read_csv/read_parquet/glob), SSRF via httpfs (same functions
 # with an http:// path), or internal catalog/env leakage (duckdb_*, getenv, current_setting).
 _FORBIDDEN_FUNCTIONS = re.compile(
-    r"\b(read_csv\w*|read_parquet|read_json\w*|read_text|read_blob|glob"
-    r"|sqlite_scan|postgres_scan|pragma_\w*|duckdb_\w*|getenv|current_setting)\s*\(",
+    r"\b(read_csv\w*|read_parquet|read_json\w*|read_ndjson\w*|read_text|read_blob|read_xlsx"
+    r"|parquet_\w*|sniff_csv|glob|query|query_table|json_execute_serialized_sql"
+    r"|sqlite_\w*|postgres_\w*|mysql_\w*|iceberg_\w*|delta_scan|which_secret"
+    r"|pragma_\w*|duckdb_\w*|getenv|current_setting)\s*\(",
     re.IGNORECASE,
 )
 
@@ -78,21 +80,33 @@ _RESPONSE_SCHEMA = {
 }
 
 
+def _sql_literal(path) -> str:
+    return "'" + str(path).replace("'", "''") + "'"
+
+
 def _connect() -> duckdb.DuckDBPyConnection:
     con = duckdb.connect()
+    create_views(con)
+    return con
+
+
+def create_views(con: duckdb.DuckDBPyConnection) -> None:
+    """Register the five dataset views on `con` (split out so the dashboard can do this
+    before sandboxing the connection)."""
+    posts_glob = _sql_literal(f"{config.POSTS_PARQUET_DIR}/**/*.parquet")
+    comments_glob = _sql_literal(f"{config.COMMENTS_PARQUET_DIR}/**/*.parquet")
     con.execute(
         f"CREATE OR REPLACE VIEW posts AS "
-        f"SELECT * FROM read_parquet('{config.POSTS_PARQUET_DIR}/**/*.parquet', hive_partitioning=1)"
+        f"SELECT * FROM read_parquet({posts_glob}, hive_partitioning=1)"
     )
     con.execute(
         f"CREATE OR REPLACE VIEW comments AS "
-        f"SELECT * FROM read_parquet('{config.COMMENTS_PARQUET_DIR}/**/*.parquet', hive_partitioning=1)"
+        f"SELECT * FROM read_parquet({comments_glob}, hive_partitioning=1)"
     )
     for name in ("crossposts", "users", "monthly_activity"):
         csv_path = config.PROCESSED_DIR / f"{name}.csv"
         if csv_path.exists():
-            con.execute(f"CREATE OR REPLACE VIEW {name} AS SELECT * FROM read_csv_auto('{csv_path}')")
-    return con
+            con.execute(f"CREATE OR REPLACE VIEW {name} AS SELECT * FROM read_csv_auto({_sql_literal(csv_path)})")
 
 
 def _build_system_prompt() -> str:

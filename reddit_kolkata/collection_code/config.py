@@ -38,7 +38,12 @@ REDDIT_PUBLIC_REQUEST_DELAY_S = 2
 
 def slugify(subreddit: str) -> str:
     """Canonical folder-name form of a subreddit, e.g. 'r/KolkataCity' -> 'kolkatacity'."""
-    return subreddit.strip().lower().lstrip("r/").strip("/")
+    # Strip a literal "r/" or "/r/" prefix only -- str.lstrip("r/") would also eat leading
+    # r's from the name itself ("reddit" -> "eddit").
+    name = subreddit.strip().lower().strip("/")
+    if name.startswith("r/"):
+        name = name[2:]
+    return name.strip("/")
 
 
 def subreddit_url(subreddit: str) -> str:

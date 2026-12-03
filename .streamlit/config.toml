@@ -1,0 +1,28 @@
+# Production hardening for the dashboard. See SECURITY.md.
+
+[server]
+headless = true
+enableXsrfProtection = true
+enableCORS = true
+enableStaticServing = false
+# The app has no file uploads; keep request/message sizes small.
+maxUploadSize = 1
+maxMessageSize = 50
+# Don't watch the source tree for changes in production.
+fileWatcherType = "none"
+runOnSave = false
+
+[client]
+# Never send tracebacks (file paths, code, secrets in locals) to the browser.
+showErrorDetails = "none"
+# Hide developer options (rerun, clear cache, settings) from visitors.
+toolbarMode = "viewer"
+
+[runner]
+magicEnabled = false
+
+[browser]
+gatherUsageStats = false
+
+[global]
+developmentMode = false
