@@ -58,9 +58,14 @@ def subreddit_url(subreddit: str) -> str:
 for _dir in (RAW_DIR, PROCESSED_DIR, METADATA_DIR, LOGS_DIR, PARQUET_DIR, NOTEBOOKS_DIR):
     _dir.mkdir(parents=True, exist_ok=True)
 
-if not BRIGHTDATA_API_KEY:
-    raise ValueError("BRIGHTDATA_API_KEY is missing from .env")
-if not POSTS_DATASET_ID:
-    raise ValueError("BRIGHTDATA_REDDIT_POSTS_DATASET_ID is missing from .env")
-if not COMMENTS_DATASET_ID:
-    raise ValueError("BRIGHTDATA_REDDIT_COMMENTS_DATASET_ID is missing from .env")
+
+
+def require_brightdata() -> None:
+    """Checked only when Bright Data is actually called, so deployments that use the free
+    Arctic Shift source (e.g. the public dashboard) never need to hold the paid key."""
+    if not BRIGHTDATA_API_KEY:
+        raise ValueError("BRIGHTDATA_API_KEY is missing from .env")
+    if not POSTS_DATASET_ID:
+        raise ValueError("BRIGHTDATA_REDDIT_POSTS_DATASET_ID is missing from .env")
+    if not COMMENTS_DATASET_ID:
+        raise ValueError("BRIGHTDATA_REDDIT_COMMENTS_DATASET_ID is missing from .env")

@@ -441,6 +441,16 @@ def run_query(con: duckdb.DuckDBPyConnection, sql: str):
     return df.head(MAX_RESULT_ROWS), truncated
 
 
+_MD_SPECIAL = re.compile(r"([\\`*_{}\[\]()<>#+!|~$:-])")
+
+
+def md_escape(text: str) -> str:
+    """Neutralise Markdown in untrusted text (LLM output, DB error messages) before it goes
+    into st.info/st.error, which render Markdown -- otherwise a prompt-injected answer could
+    plant phishing links or remote tracking images in the page."""
+    return _MD_SPECIAL.sub(r"\\\1", text)
+
+
 def safe_error(e: BaseException) -> str:
     """User-facing error text with no filesystem paths or internals."""
     if isinstance(e, duckdb.InterruptException):

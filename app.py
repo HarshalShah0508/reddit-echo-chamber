@@ -9,8 +9,8 @@ Run locally:
 
 Deploy: push this repo (including reddit_kolkata/parquet/ and the processed/*.csv files
 it reads) to Streamlit Community Cloud, pointing at this file. Set GEMINI_API_KEY,
-APP_PASSWORD_HASH (and optionally ADMIN_PASSWORD_HASH) plus the BRIGHTDATA_* values
-config.py requires under the app's Secrets -- never commit them.
+APP_PASSWORD_HASH (and optionally ADMIN_PASSWORD_HASH) under the app's Secrets -- never
+commit them. Bright Data keys are not needed (collection uses Arctic Shift).
 """
 from __future__ import annotations
 
@@ -121,7 +121,7 @@ if ask:
         if sql:
             st.code(sql, language="sql")
             if notes:
-                st.info(notes)
+                st.info(security.md_escape(notes[:2000]))
             try:
                 df, truncated = security.run_query(con, sql)
                 security.audit("query_ok", question=cleaned[:300], sql=sql[:2000], rows=len(df))
@@ -133,7 +133,7 @@ if ask:
                         st.caption(f"Showing the first {security.MAX_RESULT_ROWS} rows.")
             except Exception as e:
                 security.audit("query_failed", question=cleaned[:300], sql=sql[:2000], error=type(e).__name__)
-                st.error(security.safe_error(e))
+                st.error(security.md_escape(security.safe_error(e)))
 
 # ---------------------------------------------------------------------------
 # On-demand collection (admin only when an admin password is configured)

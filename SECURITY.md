@@ -51,6 +51,7 @@ resource exhaustion, leaking internal details, and brute-forcing the password.
 ### Information disclosure
 - `showErrorDetails = "none"`: no tracebacks reach the browser.
 - DuckDB errors are mapped to generic messages, with file paths replaced by `<path>`. Gemini errors are logged, not shown.
+- Markdown in Gemini's `notes` and in error text is escaped before display. Without this, a prompt-injected answer could plant phishing links or remote tracking images on the page.
 - Raw collection logs are visible to admins only.
 - `toolbarMode = "viewer"`, so visitors don't see developer options.
 - Telemetry is off, static serving is off, and file uploads are capped at 1 MB.
@@ -69,7 +70,7 @@ resource exhaustion, leaking internal details, and brute-forcing the password.
 ## Deployment checklist
 
 - [ ] Generate `APP_PASSWORD_HASH` (and optionally `ADMIN_PASSWORD_HASH`) with `python security.py hash-password`, using 12+ characters.
-- [ ] Put the hashes, `GEMINI_API_KEY` and the `BRIGHTDATA_*` values in Streamlit Cloud Secrets. Do **not** set `ALLOW_UNAUTHENTICATED`.
+- [ ] Put the hashes and `GEMINI_API_KEY` in Streamlit Cloud Secrets. Do **not** add the `BRIGHTDATA_*` values: the dashboard only uses Arctic Shift, so the paid key is not needed and should stay off the server. Do **not** set `ALLOW_UNAUTHENTICATED`.
 - [ ] Set a **billing budget and alert** on the Google Cloud project behind the Gemini key, and restrict the key to the Generative Language API only.
 - [ ] Use a dedicated Gemini key for the dashboard rather than your personal key, so you can rotate it on its own.
 - [ ] Scan git history for secrets that were ever committed, e.g. `gitleaks detect` or `trufflehog git file://.`. Rotate anything it finds.

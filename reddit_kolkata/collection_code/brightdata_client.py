@@ -146,6 +146,7 @@ def download_snapshot(snapshot_id: str, max_attempts: int = 5, retry_delay_s: in
 
 def fetch_dataset(dataset_id: str, payload: list[dict], discover_by: str | None = None) -> tuple[str, list[dict]]:
     """Trigger + poll + download in one call. Returns (snapshot_id, records)."""
+    config.require_brightdata()
     snapshot_id = trigger_snapshot(dataset_id, payload, discover_by=discover_by)
     logger.info("Triggered snapshot %s on dataset %s", snapshot_id, dataset_id)
     poll_snapshot(snapshot_id)
