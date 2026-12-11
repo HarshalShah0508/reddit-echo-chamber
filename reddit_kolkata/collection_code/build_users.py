@@ -14,7 +14,7 @@ import argparse
 
 import pandas as pd
 
-from . import config
+from . import config, jsonl_utils
 from .log_utils import get_logger
 
 logger = get_logger(__name__)
@@ -36,7 +36,7 @@ def build_users_table(posts_df: pd.DataFrame, comments_df: pd.DataFrame, slugs: 
     if not activity:
         empty_cols = ["username"] + [f"{t}_{s}" for s in slugs for t in ("posts", "comments")] + ["total_posts", "total_comments", "first_seen", "last_seen"]
         df = pd.DataFrame(columns=empty_cols)
-        df.to_csv(config.PROCESSED_DIR / "users.csv", index=False)
+        jsonl_utils.write_csv_atomic(df, config.PROCESSED_DIR / "users.csv")
         return df
 
     combined = pd.concat(activity, ignore_index=True)
@@ -70,7 +70,7 @@ def build_users_table(posts_df: pd.DataFrame, comments_df: pd.DataFrame, slugs: 
     users_df = users_df[ordered_cols].sort_values("username").reset_index(drop=True)
 
     config.PROCESSED_DIR.mkdir(parents=True, exist_ok=True)
-    users_df.to_csv(config.PROCESSED_DIR / "users.csv", index=False)
+    jsonl_utils.write_csv_atomic(users_df, config.PROCESSED_DIR / "users.csv")
     logger.info("Wrote %d users to processed/users.csv", len(users_df))
     return users_df
 

@@ -3,9 +3,6 @@ charset-normalizer==3.4.9
 duckdb==1.4.5
 google-genai==1.47.0
 idna==3.18
-ipykernel==6.31.0
-jupyter==1.1.1
-nbconvert==7.17.2
 numpy==2.0.2
 pandas==2.3.3
 pyarrow==21.0.0

@@ -1,0 +1,22 @@
+# System service. Install:
+#   sudo cp deploy/reddit-dashboard.service /etc/systemd/system/
+#   sudo systemctl daemon-reload && sudo systemctl enable --now reddit-dashboard
+[Unit]
+Description=Reddit dashboard
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=reddit
+WorkingDirectory=/home/reddit/reddit-dashboard
+ExecStart=/home/reddit/reddit-dashboard/.venv/bin/streamlit run app.py --server.address 127.0.0.1 --server.port 8501
+Restart=on-failure
+RestartSec=5
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ReadWritePaths=/home/reddit/reddit-data
+
+[Install]
+WantedBy=multi-user.target

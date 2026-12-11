@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import csv
 import logging
+from logging.handlers import RotatingFileHandler
 from pathlib import Path
 
 from . import config
@@ -25,7 +26,7 @@ def get_logger(name: str = "reddit_kolkata") -> logging.Logger:
     logger.setLevel(logging.INFO)
     if not logger.handlers:
         config.LOGS_DIR.mkdir(parents=True, exist_ok=True)
-        fh = logging.FileHandler(config.LOGS_DIR / "pipeline.log")
+        fh = RotatingFileHandler(config.LOGS_DIR / "pipeline.log", maxBytes=10 * 1024**2, backupCount=5)
         ch = logging.StreamHandler()
         fmt = logging.Formatter("%(asctime)s %(levelname)s %(name)s: %(message)s")
         fh.setFormatter(fmt)

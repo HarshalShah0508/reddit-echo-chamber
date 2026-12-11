@@ -43,7 +43,7 @@ def _iter_raw_posts_with_source(slug: str):
     if not subreddit_dir.exists():
         return
     for posts_file in sorted(subreddit_dir.glob("*/posts.jsonl")):
-        rel = posts_file.relative_to(config.ROOT)
+        rel = posts_file.relative_to(config.DATA_ROOT)
         for i, record in enumerate(jsonl_utils.read_jsonl(posts_file)):
             yield record, f"{rel}#L{i + 1}"
 
@@ -166,7 +166,7 @@ def build_posts_table(slugs: list[str] | None = None) -> pd.DataFrame:
         df = df.sort_values(["subreddit", "date_posted"]).reset_index(drop=True)
 
     config.PROCESSED_DIR.mkdir(parents=True, exist_ok=True)
-    df.to_csv(config.PROCESSED_DIR / "posts.csv", index=False)
+    jsonl_utils.write_csv_atomic(df, config.PROCESSED_DIR / "posts.csv")
     logger.info("Wrote %d posts to processed/posts.csv", len(df))
 
     _write_crossposts_table(df, crosspost_detail)
@@ -189,7 +189,7 @@ def _write_crossposts_table(posts_df: pd.DataFrame, crosspost_detail: dict[str, 
                 "detected_at": crossposts["collected_at"],
             }
         )
-    out.to_csv(config.PROCESSED_DIR / "crossposts.csv", index=False)
+    jsonl_utils.write_csv_atomic(out, config.PROCESSED_DIR / "crossposts.csv")
     logger.info("Wrote %d crossposts to processed/crossposts.csv", len(out))
 
 

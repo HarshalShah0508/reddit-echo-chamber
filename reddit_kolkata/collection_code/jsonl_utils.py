@@ -44,6 +44,15 @@ def write_json_atomic(path: Path, obj) -> None:
     os.replace(tmp_path, path)
 
 
+def write_csv_atomic(df, path: Path) -> None:
+    """Write a DataFrame to a temp file, then swap it in, so a concurrent reader (the
+    dashboard) sees either the old file or the new one, never a half-written one."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path = path.with_suffix(path.suffix + ".tmp")
+    df.to_csv(tmp_path, index=False)
+    os.replace(tmp_path, path)
+
+
 def read_json(path: Path):
     with open(path, "r", encoding="utf-8") as f:
         return json.load(f)

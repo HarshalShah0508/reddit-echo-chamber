@@ -1,0 +1,5 @@
+# Notebook tooling; not needed to run the dashboard.
+-r requirements.txt
+ipykernel==6.31.0
+jupyter==1.1.1
+nbconvert==7.17.2

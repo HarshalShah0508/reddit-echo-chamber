@@ -10,7 +10,7 @@ import argparse
 
 import pandas as pd
 
-from . import config
+from . import config, jsonl_utils
 from .log_utils import get_logger
 
 logger = get_logger(__name__)
@@ -35,7 +35,7 @@ def build_monthly_activity_table(posts_df: pd.DataFrame, comments_df: pd.DataFra
     combined = pd.concat([posts_activity, comments_activity], ignore_index=True)
     if combined.empty:
         empty = pd.DataFrame(columns=MONTHLY_COLUMNS)
-        empty.to_csv(config.PROCESSED_DIR / "monthly_activity.csv", index=False)
+        jsonl_utils.write_csv_atomic(empty, config.PROCESSED_DIR / "monthly_activity.csv")
         return empty
 
     unique_active = combined.groupby(["month", "subreddit"])["username"].nunique().rename("unique_active_users")
@@ -58,7 +58,7 @@ def build_monthly_activity_table(posts_df: pd.DataFrame, comments_df: pd.DataFra
     result = result[MONTHLY_COLUMNS].sort_values(["subreddit", "month"]).reset_index(drop=True)
 
     config.PROCESSED_DIR.mkdir(parents=True, exist_ok=True)
-    result.to_csv(config.PROCESSED_DIR / "monthly_activity.csv", index=False)
+    jsonl_utils.write_csv_atomic(result, config.PROCESSED_DIR / "monthly_activity.csv")
     logger.info("Wrote %d monthly_activity rows to processed/monthly_activity.csv", len(result))
     return result
 

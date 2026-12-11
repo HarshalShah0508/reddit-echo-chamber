@@ -10,14 +10,17 @@ from dotenv import load_dotenv
 _PROJECT_ROOT = Path(__file__).resolve().parents[2]
 load_dotenv(_PROJECT_ROOT / ".env")
 
-ROOT = Path(__file__).resolve().parents[1]  # reddit_kolkata/
-RAW_DIR = ROOT / "raw"
-PROCESSED_DIR = ROOT / "processed"
-METADATA_DIR = ROOT / "subreddit_metadata"
-LOGS_DIR = ROOT / "logs"
-STATE_CSV = ROOT / "collection_state.csv"
-LOG_CSV = ROOT / "collection_log.csv"
-PARQUET_DIR = ROOT / "parquet"
+ROOT = Path(__file__).resolve().parents[1]  # reddit_kolkata/ (code)
+# All collected data lives under DATA_ROOT. A server deployment sets REDDIT_DATA_DIR to a
+# folder outside the code, so updating the code can never overwrite collected data.
+DATA_ROOT = Path(os.getenv("REDDIT_DATA_DIR") or ROOT).expanduser().resolve()
+RAW_DIR = DATA_ROOT / "raw"
+PROCESSED_DIR = DATA_ROOT / "processed"
+METADATA_DIR = DATA_ROOT / "subreddit_metadata"
+LOGS_DIR = DATA_ROOT / "logs"
+STATE_CSV = DATA_ROOT / "collection_state.csv"
+LOG_CSV = DATA_ROOT / "collection_log.csv"
+PARQUET_DIR = DATA_ROOT / "parquet"
 POSTS_PARQUET_DIR = PARQUET_DIR / "posts"
 COMMENTS_PARQUET_DIR = PARQUET_DIR / "comments"
 PARQUET_MANIFEST_PATH = PARQUET_DIR / "_manifest.json"

@@ -12,7 +12,7 @@ from pathlib import Path
 
 import pandas as pd
 
-from . import config, date_utils
+from . import config, date_utils, jsonl_utils
 
 STATE_COLUMNS = [
     "subreddit",
@@ -44,8 +44,7 @@ def load_state() -> pd.DataFrame:
 
 
 def _save_state(df: pd.DataFrame) -> None:
-    config.STATE_CSV.parent.mkdir(parents=True, exist_ok=True)
-    df.to_csv(config.STATE_CSV, index=False)
+    jsonl_utils.write_csv_atomic(df, config.STATE_CSV)
 
 
 def get_row(subreddit: str, data_type: str, month: str) -> dict | None:

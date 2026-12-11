@@ -39,7 +39,7 @@ def _iter_raw_comments_with_source(slug: str):
     if not subreddit_dir.exists():
         return
     for comments_file in sorted(subreddit_dir.glob("*/comments.jsonl")):
-        rel = comments_file.relative_to(config.ROOT)
+        rel = comments_file.relative_to(config.DATA_ROOT)
         for i, record in enumerate(jsonl_utils.read_jsonl(comments_file)):
             yield record, f"{rel}#L{i + 1}"
 
@@ -122,7 +122,7 @@ def build_comments_table(slugs: list[str] | None = None) -> pd.DataFrame:
         df = df.sort_values(["subreddit", "post_id", "depth", "date_posted"]).reset_index(drop=True)
 
     config.PROCESSED_DIR.mkdir(parents=True, exist_ok=True)
-    df.to_csv(config.PROCESSED_DIR / "comments.csv", index=False)
+    jsonl_utils.write_csv_atomic(df, config.PROCESSED_DIR / "comments.csv")
     logger.info("Wrote %d comments to processed/comments.csv", len(df))
     return df
 

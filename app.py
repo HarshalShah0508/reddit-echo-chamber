@@ -7,21 +7,19 @@ Security controls live in security.py -- see SECURITY.md for the full list.
 Run locally:
     ALLOW_UNAUTHENTICATED=1 streamlit run app.py      # or set APP_PASSWORD in .env
 
-Deploy: push this repo (including reddit_kolkata/parquet/ and the processed/*.csv files
-it reads) to Streamlit Community Cloud, pointing at this file. Set GEMINI_API_KEY,
-APP_PASSWORD_HASH (and optionally ADMIN_PASSWORD_HASH) under the app's Secrets -- never
-commit them. Bright Data keys are not needed (collection uses Arctic Shift).
+Deploy: runs on the LAN server next to the data -- see deploy/README.md.
 """
 from __future__ import annotations
 
 import os
+import time
 
 import streamlit as st
 
 st.set_page_config(page_title="Reddit Kolkata Query", page_icon="🔎", layout="centered")
 
 import security  # noqa: E402  (after set_page_config, which must be the first st call)
-from reddit_kolkata.collection_code import collect_on_demand  # noqa: E402
+from reddit_kolkata.collection_code import collect_on_demand, config as pipeline_config  # noqa: E402
 from reddit_kolkata.collection_code.arcticshift_client import fetch_subreddit_about  # noqa: E402
 from reddit_kolkata.query_interface import create_views, generate_sql, validate_readonly  # noqa: E402
 
@@ -53,9 +51,32 @@ def _streamlit_secret_as_env() -> None:
         os.environ["GEMINI_API_KEY"] = key
 
 
-@st.cache_resource(show_spinner=False)
-def get_connection():
+def _data_version() -> tuple:
+    """Changes whenever a collection rewrites the data."""
+    files = [pipeline_config.PARQUET_MANIFEST_PATH] + [
+        pipeline_config.PROCESSED_DIR / f"{n}.csv" for n in ("users", "crossposts", "monthly_activity")
+    ]
+    return tuple(f.stat().st_mtime_ns if f.exists() else 0 for f in files)
+
+
+# Keyed on the data version so every session picks up new data (users.csv gains columns
+# when a subreddit is added, which would break an old view).
+@st.cache_resource(show_spinner=False, max_entries=1)
+def get_connection(version: tuple):
     return security.sandboxed_connection(create_views)
+
+
+def _start_collection(slug: str) -> None:
+    job = collect_on_demand.launch(slug)
+    if job is None:
+        st.error("Another collection is running. Try again when it finishes.")
+    else:
+        security.audit("collect_started", subreddit=slug)
+        st.info(f"Started collecting r/{slug} in the background.")
+
+
+def _collection_busy() -> bool:
+    return any(j["state"] == "running" for j in collect_on_demand.list_jobs())
 
 
 _streamlit_secret_as_env()
@@ -110,7 +131,7 @@ if ask:
                 st.error("The SQL generator returned an unexpected response.")
 
         if sql:
-            con = get_connection()
+            con = get_connection(_data_version())
             try:
                 sql = security.validate_query(con, sql, validate_readonly)
             except ValueError as e:
@@ -141,9 +162,6 @@ if ask:
 admin_configured = bool(_get_secret("ADMIN_PASSWORD") or _get_secret("ADMIN_PASSWORD_HASH"))
 can_collect = st.session_state.get("is_admin") or not admin_configured
 
-if "ondemand_jobs" not in st.session_state:
-    st.session_state.ondemand_jobs = {}
-
 if can_collect:
     with st.expander("Add a subreddit"):
         st.caption(
@@ -151,8 +169,10 @@ if can_collect:
             "already collected, validate it's a real subreddit, and if so pull its last "
             "3 months of posts and comments in the background."
         )
+        is_admin = st.session_state.get("is_admin")
         new_sub = st.text_input("Subreddit name", key="new_sub", max_chars=24, placeholder="e.g. kolkata")
         if st.button("Check & Collect"):
+            st.session_state.pop("update_candidate", None)
             slug, err = security.clean_subreddit(new_sub)
             if err:
                 st.warning(err)
@@ -160,8 +180,10 @@ if can_collect:
                 current = collect_on_demand.status(slug)
                 if current == "ready":
                     st.success(f"r/{slug} is already collected -- ask about it above.")
-                elif slug in st.session_state.ondemand_jobs:
-                    st.info(f"r/{slug} is already being collected.")
+                    st.session_state.update_candidate = slug
+                elif _collection_busy():
+                    # Checked before taking a rate-limit slot so a busy server costs nothing.
+                    st.error("Another collection is running. Try again when it finishes.")
                 elif (reason := security.acquire_collection_slot()):
                     st.error(reason)
                 else:
@@ -175,32 +197,32 @@ if can_collect:
                             st.error(f"r/{slug} doesn't look like a real/known subreddit.")
                             slug = None
                     if slug:
-                        job = collect_on_demand.launch(slug)
-                        if job is None:
-                            st.error("Too many collections running right now, try again shortly.")
-                        else:
-                            security.audit("collect_started", subreddit=slug)
-                            st.session_state.ondemand_jobs[slug] = job
-                            st.info(f"Started collecting r/{slug} in the background.")
+                        _start_collection(slug)
 
-        is_admin = st.session_state.get("is_admin")
-        for slug, job in list(st.session_state.ondemand_jobs.items()):
-            job_status = collect_on_demand.poll(job["process"])
-            if job_status == "running":
-                st.info(f"r/{slug}: collecting...")
-                if is_admin:  # raw logs can contain internal paths; admins only
-                    st.code(collect_on_demand.tail_log(job["log_path"]))
-            elif job_status == "done":
-                security.audit("collect_done", subreddit=slug)
-                st.success(f"r/{slug}: collected and ready to query above.")
-                get_connection.clear()
-                del st.session_state.ondemand_jobs[slug]
+        candidate = st.session_state.get("update_candidate")
+        if candidate and is_admin and st.button(f"Fetch latest data for r/{candidate}"):
+            st.session_state.pop("update_candidate", None)
+            if _collection_busy():
+                st.error("Another collection is running. Try again when it finishes.")
+            elif (reason := security.acquire_collection_slot()):
+                st.error(reason)
             else:
-                security.audit("collect_failed", subreddit=slug)
-                st.error(f"r/{slug}: collection failed.")
-                if is_admin:
-                    st.code(collect_on_demand.tail_log(job["log_path"]))
-                del st.session_state.ondemand_jobs[slug]
+                _start_collection(candidate)
 
-        if st.session_state.ondemand_jobs:
+        # Jobs are read from disk, so they show up after a refresh and for every user.
+        day_ago = time.time() - 24 * 60 * 60
+        jobs = [j for j in collect_on_demand.list_jobs()
+                if j["state"] == "running" or (j.get("finished_at") or 0) > day_ago]
+        for job in jobs:
+            slug, state = job["slug"], job["state"]
+            if state == "running":
+                st.info(f"r/{slug}: collecting...")
+            elif state == "done":
+                st.success(f"r/{slug}: collected and ready to query above.")
+            else:
+                st.error(f"r/{slug}: collection failed.")
+            if is_admin and state != "done":  # raw logs can contain internal paths; admins only
+                st.code(collect_on_demand.tail_log(collect_on_demand.log_path(slug)))
+
+        if any(j["state"] == "running" for j in jobs):
             st.button("Refresh status")

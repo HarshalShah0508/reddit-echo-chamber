@@ -96,26 +96,19 @@ def audit(event: str, **fields) -> None:
 def client_id() -> str:
     """Best-effort per-visitor key for rate limiting.
 
-    Behind Streamlit Cloud / a reverse proxy the socket peer is the proxy, so prefer the
-    first X-Forwarded-For hop. That header is client-controlled when there is no proxy, so
-    the global budgets below exist precisely because this key can be spoofed.
+    st.context.ip_address is set for a direct connection; use it and ignore headers, which
+    any client can forge. It is None when the connection comes from localhost, which in
+    deployment means our reverse proxy (Caddy): the proxy appends the real peer as the
+    LAST X-Forwarded-For entry, so earlier (client-supplied) entries are ignored.
     """
-    import ipaddress
-
     try:
         ip = st.context.ip_address
         if ip:
-            try:
-                if ipaddress.ip_address(ip).is_global:
-                    return str(ip)[:64]
-            except ValueError:
-                pass
+            return str(ip)[:64]
         headers = st.context.headers
         xff = headers.get("X-Forwarded-For") if headers else None
         if xff:
-            return xff.split(",")[0].strip()[:64]
-        if ip:
-            return str(ip)[:64]
+            return xff.split(",")[-1].strip()[:64]
     except Exception:
         pass
     return "session:" + _session_key()

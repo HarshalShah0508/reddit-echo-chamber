@@ -1,0 +1,17 @@
+# User service, for accounts without sudo. Install:
+#   mkdir -p ~/.config/systemd/user
+#   cp deploy/reddit-dashboard.user.service ~/.config/systemd/user/reddit-dashboard.service
+#   systemctl --user daemon-reload && systemctl --user enable --now reddit-dashboard
+#   loginctl enable-linger      # keeps it running after you log out
+[Unit]
+Description=Reddit dashboard
+
+[Service]
+WorkingDirectory=%h/reddit-dashboard
+ExecStart=%h/reddit-dashboard/.venv/bin/streamlit run app.py --server.address 127.0.0.1 --server.port 8501
+Restart=on-failure
+RestartSec=5
+UMask=0077
+
+[Install]
+WantedBy=default.target

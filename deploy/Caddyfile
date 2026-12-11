@@ -1,0 +1,13 @@
+# HTTPS in front of Streamlit, so passwords are not sent in clear text over the LAN.
+# With sudo: copy to /etc/caddy/Caddyfile, then `sudo systemctl reload caddy`.
+# Without sudo: change the site address to https://172.16.88.100:8443 and add
+# `https_port 8443` and `http_port 8080` inside the global block, then `caddy start`.
+{
+	# Browsers send no server name when connecting to a bare IP address.
+	default_sni 172.16.88.100
+}
+
+https://172.16.88.100 {
+	tls internal
+	reverse_proxy 127.0.0.1:8501
+}

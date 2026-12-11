@@ -62,7 +62,8 @@ _FORBIDDEN_FUNCTIONS = re.compile(
     re.IGNORECASE,
 )
 
-SCHEMA_PATH = config.PROCESSED_DIR / "DUCKDB_SCHEMA.md"
+# Schema doc is part of the code, not the data, so it is read from the code folder.
+SCHEMA_PATH = config.ROOT / "processed" / "DUCKDB_SCHEMA.md"
 
 _RESPONSE_SCHEMA = {
     "type": "object",

@@ -32,7 +32,7 @@ resource exhaustion, leaking internal details, and brute-forcing the password.
 | Questions per client | 30 per hour |
 | Questions, all clients | 500 per day (hard cap on Gemini spend) |
 | Collections per client | 3 per day |
-| Collections, all clients | 10 per day; at most 2 running at once |
+| Collections, all clients | 10 per day; one running at a time |
 | Disk guard | No new collection when free disk is under 2 GB |
 | Job timeout | Each collection step is killed after 2 h |
 
@@ -58,30 +58,28 @@ resource exhaustion, leaking internal details, and brute-forcing the password.
 
 ### Transport and browser
 - XSRF protection and CORS protection are on (Streamlit defaults, now pinned explicitly).
-- HTTPS and TLS are handled by Streamlit Community Cloud. If you self-host, put the app behind a reverse proxy (nginx or Caddy) that adds TLS, HSTS, `X-Frame-Options`/CSP `frame-ancestors`, and its own rate limiting.
+- On the LAN server, Caddy provides HTTPS (`deploy/Caddyfile`) and Streamlit listens on localhost only.
 
 ### Audit log
 `reddit_kolkata/logs/audit.log` records JSON lines for login success, failure and lockout, logout and timeout, queries (accepted, rejected or failed, with the question and SQL), rate-limit hits, and collection events. Passwords and secrets are never logged. The file rotates at 5 MB and keeps 5 files.
 
 ### Secrets
 - `.env` and `.streamlit/secrets.toml` are gitignored. `.streamlit/secrets.toml.example` lists the keys that are needed.
-- On Streamlit Cloud, set every secret under **App → Settings → Secrets**.
+- On the server, secrets go in `~/reddit-dashboard/.env` with mode `600`.
 
 ## Deployment checklist
 
-- [ ] Generate `APP_PASSWORD_HASH` (and optionally `ADMIN_PASSWORD_HASH`) with `python security.py hash-password`, using 12+ characters.
-- [ ] Put the hashes and `GEMINI_API_KEY` in Streamlit Cloud Secrets. Do **not** add the `BRIGHTDATA_*` values: the dashboard only uses Arctic Shift, so the paid key is not needed and should stay off the server. Do **not** set `ALLOW_UNAUTHENTICATED`.
+Follow [deploy/README.md](deploy/README.md). In addition:
+
+- [ ] Use different passwords for users and admins, 12+ characters each.
 - [ ] Set a **billing budget and alert** on the Google Cloud project behind the Gemini key, and restrict the key to the Generative Language API only.
-- [ ] Use a dedicated Gemini key for the dashboard rather than your personal key, so you can rotate it on its own.
-- [ ] Scan git history for secrets that were ever committed, e.g. `gitleaks detect` or `trufflehog git file://.`. Rotate anything it finds.
 - [ ] Run `pip-audit -r requirements.txt` and update flagged packages.
-- [ ] Upgrade from Python 3.9, which is end-of-life (google-auth already warns about it). Use 3.11 or later on Streamlit Cloud.
-- [ ] After deploy, check that a wrong password locks you out after 5 tries and that `SELECT * FROM '.env'` is blocked.
+- [ ] Use Python 3.11 or later on the server.
 
 ## Known limits
 
-- **Client identity.** Limits are keyed by IP. Behind a proxy, the IP comes from `X-Forwarded-For`, which a client can spoof. The global daily caps are the backstop for that.
+- **Client identity.** Limits are keyed by IP. A direct connection uses its real address and ignores headers; behind Caddy, only the last `X-Forwarded-For` entry (added by Caddy) is used.
 - **Single instance.** Limiter state lives in memory per process and resets when the app restarts. Running several replicas would need a shared store such as Redis.
-- **Ephemeral disk.** On Streamlit Community Cloud the disk is temporary, so collected data and audit logs are lost on restart. See the planned cloud-storage migration.
+- **One server.** Data and audit logs live on the server's disk. Set up the nightly backup in `deploy/backup.sh`.
 - **Personal data.** The dataset contains Reddit usernames. Consider whether showing raw `author` values publicly fits your data-use terms.
 - **Login method.** The login is a shared password. For named accounts, use Streamlit's built-in OIDC (`st.login`) with Google, or put the app behind Cloudflare Access.
