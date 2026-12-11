@@ -5,6 +5,8 @@
 {
 	# Browsers send no server name when connecting to a bare IP address.
 	default_sni 172.16.88.100
+	# Apache already uses port 80 on this server, so don't bind it for HTTP redirects.
+	auto_https disable_redirects
 }
 
 https://172.16.88.100 {

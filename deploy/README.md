@@ -94,11 +94,11 @@ sudo cp deploy/reddit-dashboard.service /etc/systemd/system/
 sudo systemctl daemon-reload && sudo systemctl enable --now reddit-dashboard
 sudo apt install caddy
 sudo cp deploy/Caddyfile /etc/caddy/Caddyfile && sudo systemctl reload caddy
-# firewall: use the subnet shown by `ip -4 addr`; allow SSH BEFORE enabling
-sudo ufw allow OpenSSH
-sudo ufw allow from <LAN subnet> to any port 443 proto tcp
-sudo ufw enable
 ```
+
+Apache already serves port 80 on this server; Caddy uses only 443 and leaves it alone.
+The firewall (`ufw`) is inactive. Don't enable it without checking with whoever else uses the
+server, since it would block their services. Streamlit itself listens only on localhost.
 
 Open `https://172.16.88.100`. Browsers show a certificate warning until Caddy's root
 certificate is installed on that computer.
