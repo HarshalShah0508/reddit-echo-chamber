@@ -1,0 +1,949 @@
+\documentclass[12pt]{article}
+
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{graphicx}
+\usepackage{amsmath}
+\usepackage{fancyhdr}
+\usepackage{geometry}
+\usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{caption}
+\usepackage{titlesec}
+\usepackage{enumitem}
+\usepackage{float}
+\usepackage{xcolor}
+\usepackage{listings}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,fit}
+\usepackage{pgfplots}
+\pgfplotsset{compat=1.17}
+\usepackage[expansion=false]{microtype}
+\usepackage{hyperref}
+
+\geometry{margin=1in}
+\setlength{\headheight}{15pt}
+\emergencystretch=3em
+\sloppy
+\raggedbottom
+
+\hypersetup{colorlinks=true, linkcolor=black, citecolor=black, urlcolor=blue}
+
+\newcommand{\shorttitle}{Reddit Data Pipeline and Query Dashboard}
+
+\pagestyle{fancy}
+\fancyhf{}
+\renewcommand{\headrulewidth}{0pt}
+\renewcommand{\footrulewidth}{0.4pt}
+\fancyfoot[L]{\shorttitle}
+\fancyfoot[R]{Page \thepage}
+
+\titleformat{\section}{\large\bfseries}{\thesection.}{0.6em}{}
+\titleformat{\subsection}{\normalsize\bfseries}{\thesubsection.}{0.6em}{}
+\titleformat{\subsubsection}{\normalsize\bfseries}{\thesubsubsection.}{0.6em}{}
+
+\lstset{
+    basicstyle=\ttfamily\small,
+    frame=single,
+    framerule=0.4pt,
+    rulecolor=\color{black!30},
+    backgroundcolor=\color{black!3},
+    breaklines=true,
+    columns=fullflexible,
+    keepspaces=true,
+    showstringspaces=false,
+    xleftmargin=4pt,
+    xrightmargin=4pt
+}
+
+% ---------------------------------------------------------------
+% Screenshot slot: shows the image if it has been uploaded,
+% otherwise a labelled placeholder box.
+% Usage: \screenshot{file}{caption}{label}
+% ---------------------------------------------------------------
+\newcommand{\screenshot}[3]{%
+\begin{figure}[H]
+\centering
+\IfFileExists{#1}{%
+    \fbox{\includegraphics[width=0.88\textwidth,height=0.42\textheight,keepaspectratio]{#1}}%
+}{%
+    \fbox{\parbox[c][5cm][c]{0.82\textwidth}{\centering
+    \textbf{Screenshot placeholder}\\[0.3cm]
+    Upload an image named \texttt{\detokenize{#1}}}}%
+}
+\caption{#2}
+\label{#3}
+\end{figure}}
+
+\begin{document}
+
+% ---------------------------------------------------------------
+% TITLE PAGE
+% ---------------------------------------------------------------
+\begin{titlepage}
+\centering
+\vspace*{1cm}
+{\large\bfseries Design Project Report}\\[0.8cm]
+{\Large\bfseries Reddit Echo Chambers\\[0.2cm]
+Data Collection Pipeline and NLP Querying}\\[1.3cm]
+
+\IfFileExists{bits_logo.png}{\includegraphics[width=4cm]{bits_logo.png}}{\rule{0pt}{4cm}}\\[1.3cm]
+
+{\bfseries\large Harshal Shah}\\
+(2023A7PS0055H)\\[1.3cm]
+
+{\bfseries Under Guidance of}\\
+{\bfseries\large Prof. Dipanjan Chakraborty}\\
+(BITS Pilani, Hyderabad Campus)\\[1.3cm]
+
+{Course Number: CS F377}\\[0.4cm]
+{December 2026}
+\vfill
+\end{titlepage}
+
+\pagenumbering{roman}
+
+% ---------------------------------------------------------------
+% ACKNOWLEDGMENTS
+% ---------------------------------------------------------------
+\section*{ACKNOWLEDGMENTS}
+\addcontentsline{toc}{section}{ACKNOWLEDGMENTS}
+
+I would like to express my sincere gratitude to my project guide, Prof. Dipanjan Chakraborty,
+for his guidance and continuous feedback throughout this project. His inputs on data collection
+methodology and reproducible pipeline engineering shaped the direction of this work.
+
+I thank the Birla Institute of Technology and Science, Pilani, Hyderabad Campus, for providing
+the academic environment and the server on which the system described here is now deployed. I
+also thank my project teammate, Marmik, whose work on processing and validating the dataset
+complemented the collection work.
+
+Finally, I acknowledge the maintainers of Arctic Shift for keeping a freely accessible archive of
+Reddit content, and the developers of Streamlit, DuckDB, Apache Arrow, pandas and Caddy, on
+which this system is built.
+
+\clearpage
+
+% ---------------------------------------------------------------
+% ABSTRACT
+% ---------------------------------------------------------------
+\section*{ABSTRACT}
+\addcontentsline{toc}{section}{ABSTRACT}
+
+City-focused online communities produce a continuous record of local discussion that is valuable
+for computational social science but awkward to collect and harder still to query without
+programming skills. This project builds an end-to-end system that addresses both problems. A
+resumable, parameterized pipeline collects posts, comments and metadata from Reddit through the
+Arctic Shift archive. The data is processed into de-duplicated tables and stored as partitioned
+Parquet files. A web dashboard then lets a user ask questions in plain English: a large language
+model (Google Gemini) translates each question into SQL, and the query is executed by DuckDB
+inside a sandbox.
+
+As of 3 December 2026 the dataset contains \textbf{152,574 posts} and \textbf{868,724 comments}
+from five subreddits, written by about 130,000 distinct users. Three Kolkata communities
+(r/kolkata, r/KolkataCity and r/KolkataLife) form the core of the collection, and further
+subreddits can be added from the dashboard itself.
+
+Because the dashboard executes machine-generated SQL and spends a shared API key, security was
+treated as a primary design requirement. The system includes password authentication with
+separate user and administrator roles, brute-force lockout, server-wide rate limits, a
+multi-layer SQL sandbox and an audit log. The finished system is deployed on an on-premise Linux
+server on the campus network, served over HTTPS, so that both the data and the computation remain
+local and no cloud storage is required. This report describes the design, implementation,
+security model and deployment of the system, and gives step-by-step instructions for connecting
+to the dashboard.
+
+\clearpage
+
+{\small\tableofcontents}
+\clearpage
+
+\pagenumbering{arabic}
+\newcommand{\sectionbreak}{\clearpage}
+
+% ---------------------------------------------------------------
+\section{Introduction}
+% ---------------------------------------------------------------
+
+\subsection{Motivation}
+Subreddits organized around a city act as an informal, continuously updated record of civic
+concerns, culture and events. They are a natural source for studying how local online communities
+form, what they discuss, and how far their audiences overlap or separate into distinct groups,
+which is the starting point for studying echo chambers. Using this data requires three things: a
+reliable way to collect it, a clean and consistent form to store it, and a way to ask questions of
+it.
+
+\subsection{Problem Statement}
+Reddit's own API has become restrictive since 2023, and a data collection effort that depends on
+a single paid service is fragile. Even once data is collected, analysis normally requires writing
+SQL or Python for every new question. The problem addressed here is therefore twofold:
+\begin{enumerate}
+    \item Collect and maintain a complete, resumable dataset from a set of city subreddits.
+    \item Make that dataset queryable by someone who does not write code, without exposing the
+    host machine to abuse.
+\end{enumerate}
+
+\subsection{Contributions}
+\begin{itemize}
+    \item A resumable, multi-source collection pipeline with month-level state tracking.
+    \item A partitioned Parquet dataset with five queryable tables.
+    \item A natural-language query dashboard that also collects new subreddits on demand.
+    \item A layered security design for executing LLM-generated SQL safely.
+    \item An on-premise deployment with HTTPS, automatic restart and backups.
+\end{itemize}
+
+% ---------------------------------------------------------------
+\section{Aims and Scope}
+% ---------------------------------------------------------------
+
+The mid-semester phase of this project delivered the collection pipeline for two subreddits,
+r/kolkata and r/KolkataCity. The second phase extended it into a usable system. Table~\ref{tab:phases}
+summarizes the progression.
+
+\begin{table}[H]
+\centering
+\small
+\caption{Project progress since the mid-semester report.}
+\label{tab:phases}
+\begin{tabularx}{\textwidth}{@{}lXX@{}}
+\toprule
+\textbf{Aspect} & \textbf{Mid-semester} & \textbf{Current} \\
+\midrule
+Subreddits & 2 & 5, extendable from the dashboard \\
+Posts & 104,827 & 152,574 \\
+Comments & 743,126 & 868,724 \\
+Storage format & CSV and raw JSONL & Raw JSONL, CSV and partitioned Parquet \\
+Querying & Python scripts and notebook & Plain-English questions in a web browser \\
+Access control & None required (local scripts) & Passwords, roles, rate limits, SQL sandbox \\
+Hosting & Developer laptop & Dedicated Linux server on the campus network \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\textbf{Objectives of the current phase:}
+\begin{enumerate}
+    \item Convert the processed data into a columnar format suited to fast analytical queries.
+    \item Build a dashboard that turns natural-language questions into SQL.
+    \item Allow new subreddits to be collected, and existing ones updated, from the dashboard.
+    \item Harden the dashboard against abuse before making it available to others.
+    \item Deploy it so that all data is stored on a server under local control.
+\end{enumerate}
+
+\textbf{Out of scope:} content analysis such as sentiment or topic modelling, a quantitative echo
+chamber study, and access from the public internet. These are discussed in Section~\ref{sec:future}.
+
+% ---------------------------------------------------------------
+\section{Background and Literature}
+% ---------------------------------------------------------------
+
+\subsection{Large-Scale Reddit Archiving}
+Baumgartner et al.\ (2020) introduced the Pushshift Reddit Dataset and established the common
+pattern for academic Reddit research: an independently hosted mirror of public posts and comments
+that can be queried by subreddit and time range. Arctic Shift, the source used in this project,
+continues that approach. It needs no API key and is not subject to the quota limits that ended
+this project's use of a commercial scraping service.
+
+\subsection{Natural Language to SQL}
+Translating questions into database queries is a long-studied problem, and large language models
+have made it practical without training a task-specific model. The usual approach is to give the
+model the database schema and its caveats as context and ask for a single query. The weakness is
+that the output is untrusted: the model can be wrong, and a user can steer it with a crafted
+question, a technique known as prompt injection (OWASP, 2025). A system that executes such output
+must enforce its safety rules outside the model.
+
+\subsection{Columnar Analytics}
+DuckDB (Raasveldt and M\"uhleisen, 2019) is an in-process analytical database that reads Parquet
+files directly. This removes the need to run a database server, and Hive-style partitioning by
+subreddit and month lets a query read only the files it needs.
+
+% ---------------------------------------------------------------
+\section{System Architecture}
+% ---------------------------------------------------------------
+
+The system has four layers: collection, processing and storage, querying, and access.
+Figure~\ref{fig:arch} shows how a request flows through them.
+
+\begin{figure}[H]
+\centering
+\begin{tikzpicture}[
+    box/.style={draw, rounded corners=3pt, align=center, minimum height=1.1cm,
+                text width=3.1cm, font=\small, fill=black!3},
+    ext/.style={box, dashed, fill=white},
+    arr/.style={-{Stealth[length=2.5mm]}, thick},
+    node distance=0.9cm and 1.2cm
+]
+\node[box] (user) {Browser on\\campus network};
+\node[box, below=of user] (caddy) {Caddy\\HTTPS, port 443};
+\node[box, below=of caddy] (app) {Streamlit dashboard\\(localhost only)};
+\node[ext, right=of app] (gemini) {Gemini API\\question to SQL};
+\node[box, below=of app] (duck) {DuckDB sandbox};
+\node[box, below=of duck] (store) {Parquet and CSV\\on server disk};
+\node[box, left=of app] (job) {Background\\collection job};
+\node[ext, above=of job] (arctic) {Arctic Shift\\archive API};
+
+\draw[arr] (user) -- (caddy);
+\draw[arr] (caddy) -- (app);
+\draw[arr, {Stealth[length=2.5mm]}-{Stealth[length=2.5mm]}] (app) -- (gemini);
+\draw[arr] (app) -- (duck);
+\draw[arr] (duck) -- (store);
+\draw[arr] (app) -- (job);
+\draw[arr, {Stealth[length=2.5mm]}-{Stealth[length=2.5mm]}] (job) -- (arctic);
+\draw[arr] (job) |- (store);
+\end{tikzpicture}
+\caption{System architecture. Dashed boxes are external services.}
+\label{fig:arch}
+\end{figure}
+
+\begin{table}[H]
+\centering
+\small
+\caption{Technology stack.}
+\label{tab:stack}
+\begin{tabular}{@{}ll@{}}
+\toprule
+\textbf{Component} & \textbf{Technology} \\
+\midrule
+Programming language & Python 3.11 \\
+Data source & Arctic Shift API (BrightData retained as an alternative) \\
+Data processing & pandas, PyArrow \\
+Storage & JSONL (raw), CSV (processed), Parquet (analytical) \\
+Query engine & DuckDB 1.4.5 \\
+Language model & Google Gemini (Flash-Lite) \\
+Web dashboard & Streamlit 1.50.0 \\
+HTTPS reverse proxy & Caddy \\
+Process management & systemd \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+% ---------------------------------------------------------------
+\section{Data Collection and Processing}
+% ---------------------------------------------------------------
+
+\subsection{Collection Pipeline}
+Every collection script takes a subreddit, a start date and an end date as parameters, so no
+subreddit name is hardcoded. Data is fetched in calendar-month units. Arctic Shift is paginated
+using the timestamp of the last record as a cursor, and date filtering is applied both on the
+server and again on each downloaded record.
+
+For each post, comments are fetched and rebuilt into a two-level tree of top-level comments and
+their direct replies. Comment requests for several posts run concurrently, while all file writes
+are performed by a single thread. Transient network failures are retried with increasing delays.
+
+\subsection{Resumability}
+Progress is recorded in \texttt{collection\_state.csv}, keyed by subreddit, data type and month.
+Each entry is marked pending, partial, complete or failed. Before making any request, the
+pipeline consults this file: complete months are skipped, partial months fetch only the missing
+days, and failed months are retried. An interrupted run can therefore be restarted without
+downloading anything twice, and the same mechanism powers the dashboard's ``Fetch latest data''
+button.
+
+\subsection{Processing}
+Raw responses are cached as JSONL and are the single source of truth. From them the pipeline
+rebuilds five tables, de-duplicated by Reddit's own post and comment identifiers.
+
+\begin{table}[H]
+\centering
+\small
+\caption{Tables available to the dashboard.}
+\label{tab:tables}
+\begin{tabularx}{\textwidth}{@{}lX@{}}
+\toprule
+\textbf{Table} & \textbf{Contents} \\
+\midrule
+\texttt{posts} & One row per post: author, title, text, flair, score, comment count, timestamps, deletion status \\
+\texttt{comments} & One row per comment or direct reply, linked to its post and parent \\
+\texttt{crossposts} & Links between a cross-post and its original post and subreddit \\
+\texttt{users} & Per-user post and comment counts for each subreddit, with first and last activity \\
+\texttt{monthly\_activity} & Posts, comments, active users and new users per subreddit per month \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\subsection{Parquet Conversion}
+Posts and comments are written as Parquet, partitioned as
+\texttt{subreddit=<name>/month=<YYYY-MM>}. A manifest stores a fingerprint of each partition so
+that unchanged partitions are skipped. The Parquet dataset occupies about 148~MB, compared with
+about 645~MB of raw JSONL.
+
+% ---------------------------------------------------------------
+\section{Dataset and Results}
+% ---------------------------------------------------------------
+
+\subsection{Summary Statistics}
+Table~\ref{tab:stats} reports the validation statistics generated on 3 December 2026. Validation
+found no duplicate post or comment identifiers.
+
+\begin{table}[H]
+\centering
+\small
+\caption{Dataset statistics by subreddit (3 December 2026).}
+\label{tab:stats}
+\begin{tabular}{@{}lrrrrl@{}}
+\toprule
+\textbf{Subreddit} & \textbf{Posts} & \textbf{Comments} & \textbf{Authors} & \textbf{Cross-posts} & \textbf{Earliest post} \\
+\midrule
+r/kolkata     & 105,957 & 570,693 & 75,288 & 0     & Apr 2025 \\
+r/KolkataCity & 15,843  & 196,758 & 42,912 & 103   & Apr 2025 \\
+r/KolkataLife & 9,196   & 52,005  & 15,478 & 3,052 & Apr 2025 \\
+r/hyderabad   & 21,455  & 48,957  & 22,411 & 2     & Sep 2026 \\
+r/duckdb      & 123     & 311     & 199    & 15    & Sep 2026 \\
+\midrule
+\textbf{Total} & \textbf{152,574} & \textbf{868,724} & -- & \textbf{3,172} & \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+r/hyderabad and r/duckdb were added through the on-demand collection feature, which by default
+fetches the previous three months.
+
+\subsection{Monthly Activity}
+
+\begin{figure}[H]
+\centering
+\begin{tikzpicture}
+\begin{axis}[
+    width=\textwidth, height=7cm,
+    ylabel={Posts per month},
+    xmin=1, xmax=20,
+    xtick={1,4,7,10,13,16,19},
+    xticklabels={Apr 25, Jul 25, Oct 25, Jan 26, Apr 26, Jul 26, Oct 26},
+    ymin=0,
+    legend style={at={(0.02,0.98)}, anchor=north west, font=\small},
+    ymajorgrids=true,
+    grid style={black!10},
+    scaled y ticks=false,
+]
+\addplot[thick, blue, mark=*, mark size=1.2pt] coordinates {
+(1,397)(2,4086)(3,4035)(4,4339)(5,4656)(6,5620)(7,4917)(8,4441)(9,5332)(10,5248)
+(11,5067)(12,5937)(13,6879)(14,8419)(15,7155)(16,7326)(17,1005)(18,6472)(19,6921)(20,6134)};
+\addplot[thick, red, mark=square*, mark size=1.2pt] coordinates {
+(1,50)(2,50)(3,227)(4,415)(5,638)(6,677)(7,471)(8,472)(9,739)(10,551)
+(11,418)(12,536)(13,960)(14,2373)(15,1087)(16,1537)(17,1156)(18,1049)(19,1264)(20,798)};
+\addplot[thick, green!60!black, mark=triangle*, mark size=1.5pt] coordinates {
+(1,250)(2,299)(3,211)(4,223)(5,215)(6,200)(7,261)(8,261)(9,424)(10,341)
+(11,338)(12,364)(13,417)(14,709)(15,548)(16,569)(17,569)(18,728)(19,1171)(20,950)};
+\legend{r/kolkata, r/KolkataCity, r/KolkataLife}
+\end{axis}
+\end{tikzpicture}
+\caption{Posts per month for the three Kolkata subreddits, April 2025 to November 2026. The
+partial month of December 2026 is omitted. The August 2026 value for r/kolkata is far below its
+neighbouring months and should be treated as a likely collection shortfall.}
+\label{fig:posts}
+\end{figure}
+
+\subsection{User Overlap}
+Across the three Kolkata subreddits there are 109,149 distinct users. Most take part in only one
+of them (Table~\ref{tab:overlap}).
+
+\begin{table}[H]
+\centering
+\small
+\caption{Participation of users across the three Kolkata subreddits.}
+\label{tab:overlap}
+\begin{tabular}{@{}lrr@{}}
+\toprule
+\textbf{Users active in} & \textbf{Count} & \textbf{Share} \\
+\midrule
+Exactly one subreddit & 89,442 & 81.9\% \\
+Exactly two subreddits & 14,972 & 13.7\% \\
+All three subreddits & 4,735 & 4.3\% \\
+\midrule
+r/kolkata and r/KolkataCity & 12,896 & -- \\
+r/kolkata and r/KolkataLife & 10,215 & -- \\
+r/KolkataCity and r/KolkataLife & 6,066 & -- \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+That roughly four in five users stay within a single community is an interesting first
+observation for the study of echo chambers. It is not by itself evidence of one, since it does not
+account for activity level or for what is being discussed.
+
+\subsection{Known Gaps}
+Post collection is largely complete, but comment collection is not. Any analysis based on comment
+volume must take the following into account:
+\begin{itemize}
+    \item r/kolkata comments are very sparse from July to December 2025, and are missing for
+    October and November 2026.
+    \item r/hyderabad comments are mostly limited to September 2026.
+    \item Several other months are marked partial in the collection state file.
+    \item Replies deeper than one level are not collected.
+\end{itemize}
+These caveats are included in the context given to the language model, so that it can warn the
+user when a question touches an incomplete period.
+
+% ---------------------------------------------------------------
+\section{Natural-Language Query Dashboard}
+% ---------------------------------------------------------------
+
+\subsection{How a Question Is Answered}
+\begin{enumerate}
+    \item The user types a question, for example ``Which month had the most posts across all
+    three subreddits?''
+    \item The dashboard sends the question to Gemini together with a description of the tables,
+    their columns, the known data gaps and the list of collected subreddits.
+    \item Gemini returns a structured response containing one SQL query and any caveats.
+    \item The query is validated (Section~\ref{sec:security}).
+    \item DuckDB runs it in a sandbox, and the SQL, the caveats and the result table are shown.
+\end{enumerate}
+
+Showing the generated SQL lets the user check that the system understood the question. An example
+of the kind of query produced is:
+
+\begin{lstlisting}[language=SQL]
+SELECT subreddit, COUNT(*) AS total_posts
+FROM posts
+GROUP BY subreddit
+ORDER BY total_posts DESC;
+\end{lstlisting}
+
+\screenshot{images/home.png}{The main page of the dashboard, with example questions and a typed query.}{fig:home}
+
+\screenshot{images/query.png}{The answer: the generated SQL, a caveat about data completeness and the result table.}{fig:query}
+
+\subsection{User and Administrator Roles}
+The role is determined by which password is entered.
+
+\begin{table}[H]
+\centering
+\small
+\caption{Permissions by role.}
+\label{tab:roles}
+\begin{tabular}{@{}lcc@{}}
+\toprule
+\textbf{Capability} & \textbf{User} & \textbf{Administrator} \\
+\midrule
+Ask questions and view results & Yes & Yes \\
+Add a new subreddit & No & Yes \\
+Fetch the latest data for a subreddit & No & Yes \\
+View collection status and error logs & No & Yes \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{On-Demand Collection}
+An administrator can type the name of any subreddit. The dashboard checks the name's format,
+confirms that the subreddit exists, and starts a background job that collects the last three
+months, rebuilds the tables and converts them to Parquet. If the subreddit is already present, the
+administrator is offered a button to fetch only the newer data.
+
+Three measures keep this safe while others are using the dashboard:
+\begin{itemize}
+    \item Only one collection job runs at a time, enforced with a file lock, because every job
+    rewrites the shared tables.
+    \item Files are written to a temporary name and then swapped in, so a query never reads a
+    half-written file.
+    \item Job status is saved on disk, so it survives a page refresh, and all open sessions pick
+    up new data automatically.
+\end{itemize}
+
+\screenshot{images/add_subreddit.png}{The ``Add a subreddit'' panel, visible to administrators.}{fig:add}
+
+% ---------------------------------------------------------------
+\section{Security Design}
+\label{sec:security}
+% ---------------------------------------------------------------
+
+\subsection{Threat Model}
+The dashboard spends a shared API key on every question, runs SQL written by a language model
+that a visitor can influence, and can start background jobs that use disk space. The main risks
+are therefore password guessing, reading files outside the dataset (such as the file holding the
+API key), cost abuse, resource exhaustion and leaking internal details.
+
+\subsection{Authentication}
+\begin{itemize}
+    \item Passwords are stored only as salted PBKDF2-SHA256 hashes with 600,000 iterations, and
+    compared in constant time.
+    \item Five failed attempts from one address lock it out for 15 minutes. A global limit of
+    100 failures per hour guards against distributed guessing.
+    \item Sessions expire after 30 minutes of inactivity or 8 hours in total.
+    \item The application refuses to start if no password is configured.
+\end{itemize}
+
+\subsection{SQL Sandbox}
+Safety does not depend on the language model behaving well. Each generated query passes through
+four independent layers:
+\begin{enumerate}
+    \item \textbf{Parser check.} DuckDB's own parser must find exactly one statement, and it must
+    be a \texttt{SELECT}.
+    \item \textbf{Deny-list.} Keywords and functions that read files, change settings or execute
+    further SQL are rejected.
+    \item \textbf{Sandboxed engine.} External file and network access is disabled except for the
+    dataset files, extension loading is turned off, and the configuration is locked so that a
+    query cannot re-enable any of it.
+    \item \textbf{Resource limits.} Each query has a 20-second timeout, a 1~GB memory cap and a
+    limit of 1,000 result rows.
+\end{enumerate}
+
+The third layer is the real boundary. An earlier version relied on pattern matching alone, which
+could be bypassed because DuckDB allows a file path to be used directly as a table name.
+
+\subsection{Rate Limits}
+
+\begin{table}[H]
+\centering
+\small
+\caption{Server-wide limits. They cannot be reset by refreshing the page.}
+\label{tab:limits}
+\begin{tabular}{@{}ll@{}}
+\toprule
+\textbf{Limit} & \textbf{Value} \\
+\midrule
+Questions per client & 30 per hour \\
+Questions, all clients & 500 per day \\
+Collections per client & 3 per day \\
+Collections, all clients & 10 per day, one at a time \\
+Minimum free disk space for a collection & 2 GB \\
+Question length & 500 characters \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Other Measures}
+\begin{itemize}
+    \item Subreddit names must match a strict pattern, and background jobs are started without a
+    command shell, which rules out command injection.
+    \item Text produced by the model is escaped before display, so it cannot plant links or
+    remote images on the page.
+    \item Error messages shown to users contain no file paths or stack traces.
+    \item Logins, queries, rejected queries and collections are written to an audit log.
+    \item API keys are kept in a file readable only by the service account and are never
+    committed to version control. The paid BrightData key is not stored on the server at all.
+\end{itemize}
+
+% ---------------------------------------------------------------
+\section{Deployment on the Campus Server}
+% ---------------------------------------------------------------
+
+\subsection{Why On-Premise}
+Cloud hosting was considered and rejected. A free hosted option would have required publishing
+the repository, including data containing Reddit usernames, and its temporary file system would
+have discarded newly collected data on every restart. Running on a campus server keeps all data
+under local control, persists everything that is collected, and costs nothing.
+
+\begin{table}[H]
+\centering
+\small
+\caption{Deployment server.}
+\label{tab:server}
+\begin{tabular}{@{}ll@{}}
+\toprule
+\textbf{Item} & \textbf{Value} \\
+\midrule
+Operating system & Ubuntu 20.04.6 LTS \\
+Processor & 12 cores \\
+Memory & 62 GB \\
+Free disk space & 1.1 TB \\
+Network address & \texttt{172.16.88.100} \\
+Python & 3.11, installed with \texttt{uv} (system Python 3.8 left unchanged) \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Layout}
+Code and data are kept in separate folders, so updating the code can never overwrite collected
+data. The location of the data is set by one environment variable, \texttt{REDDIT\_DATA\_DIR}.
+
+\begin{lstlisting}
+/home/reddit/reddit-dashboard/   code, virtual environment, settings
+/home/reddit/reddit-data/        raw/  processed/  parquet/  logs/
+/home/reddit/backups/            backup archives
+\end{lstlisting}
+
+\subsection{Deployment Steps}
+\begin{enumerate}
+    \item Copy the dataset to the server:
+\begin{lstlisting}[language=bash]
+rsync -avz raw processed parquet subreddit_metadata \
+  collection_state.csv collection_log.csv reddit@172.16.88.100:reddit-data/
+\end{lstlisting}
+    \item Send the committed code from the development machine:
+\begin{lstlisting}[language=bash]
+deploy/deploy.sh
+\end{lstlisting}
+    \item Create the Python environment and install the packages:
+\begin{lstlisting}[language=bash]
+cd ~/reddit-dashboard
+uv venv --python 3.11 --seed .venv
+.venv/bin/pip install -r requirements.txt
+\end{lstlisting}
+    \item Create a settings file containing the data folder, the password hashes and the Gemini
+    API key, and restrict its permissions.
+    \item Install the dashboard as a system service, so that it starts on boot and restarts after
+    a failure:
+\begin{lstlisting}[language=bash]
+sudo cp deploy/reddit-dashboard.service /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now reddit-dashboard
+\end{lstlisting}
+    \item Install Caddy to provide HTTPS:
+\begin{lstlisting}[language=bash]
+sudo cp deploy/Caddyfile /etc/caddy/Caddyfile
+sudo systemctl enable caddy
+sudo systemctl restart caddy
+\end{lstlisting}
+\end{enumerate}
+
+The dashboard itself listens only on the server's local interface; the only way in from the
+network is through Caddy over HTTPS. An existing Apache web server on port 80 was left untouched.
+
+% ---------------------------------------------------------------
+\section{How to Connect to the Dashboard}
+\label{sec:connect}
+% ---------------------------------------------------------------
+
+Nothing needs to be installed. Any laptop or phone with a web browser can use the dashboard.
+
+\subsection{Requirements}
+\begin{itemize}
+    \item The device must be connected to the campus network (Wi-Fi or cable). The dashboard is
+    not reachable from the public internet, and guest networks may block it.
+    \item A user or administrator password, obtained from the project owner.
+\end{itemize}
+
+\subsection{Steps}
+\begin{enumerate}[label=\textbf{Step \arabic*.}, leftmargin=*]
+    \item Connect the device to the campus network.
+    \item Open a web browser and go to:
+    \begin{center}
+        \large\url{https://172.16.88.100}
+    \end{center}
+    The address must begin with \texttt{https://}. Using \texttt{http://} opens a different web
+    site hosted on the same server.
+    \item On the first visit the browser shows a security warning, because the server's
+    certificate is signed by the server itself. The connection is still encrypted. Continue as
+    shown in Table~\ref{tab:browsers}.
+    \item Enter the password and press \textbf{Log in}.
+    \item Type a question in the \textbf{Your question} box, or open \textbf{Example questions}
+    and click one.
+    \item Press \textbf{Ask}. The generated SQL and the results appear below.
+    \item When finished, press \textbf{Log out} in the sidebar.
+\end{enumerate}
+
+\begin{table}[H]
+\centering
+\small
+\caption{Passing the certificate warning.}
+\label{tab:browsers}
+\begin{tabular}{@{}ll@{}}
+\toprule
+\textbf{Browser} & \textbf{What to click} \\
+\midrule
+Chrome or Edge & \textbf{Advanced}, then \textbf{Proceed to 172.16.88.100} \\
+Firefox & \textbf{Advanced}, then \textbf{Accept the Risk and Continue} \\
+Safari & \textbf{Show Details}, then \textbf{visit this website} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Example Questions}
+\begin{itemize}
+    \item How many posts and comments does each subreddit have in total?
+    \item What are the top 10 highest-scoring posts in kolkatalife?
+    \item Which month had the most posts across all three subreddits?
+    \item How many unique authors posted in both kolkata and kolkatacity?
+\end{itemize}
+
+\subsection{Adding a Subreddit (Administrators)}
+\begin{enumerate}
+    \item Log in with the administrator password.
+    \item Open \textbf{Add a subreddit} and type the name, without ``r/''.
+    \item Press \textbf{Check \& Collect}. Collection runs in the background and may take several
+    minutes or longer for a large subreddit.
+    \item Press \textbf{Refresh status} until it reports that the data is ready.
+    \item To update a subreddit that already exists, enter its name, press
+    \textbf{Check \& Collect}, then press \textbf{Fetch latest data}.
+\end{enumerate}
+
+\subsection{Troubleshooting}
+
+\begin{table}[H]
+\centering
+\small
+\caption{Common problems.}
+\label{tab:trouble}
+\begin{tabularx}{\textwidth}{@{}lX@{}}
+\toprule
+\textbf{Problem} & \textbf{Solution} \\
+\midrule
+Page does not load & Confirm the device is on the campus network and the address starts with \texttt{https://} \\
+``Incorrect password'' & Check capital letters; the user and administrator passwords differ \\
+``Too many failed attempts'' & Wait 15 minutes \\
+Session expired & Log in again; sessions end after 30 minutes of inactivity \\
+Question limit reached & Wait; the limit is 30 questions per hour \\
+SQL generator unavailable & The Gemini service is busy or its quota is used up; try again later \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\subsection{Checking the Server (Maintainer)}
+\begin{lstlisting}[language=bash]
+ssh reddit@172.16.88.100
+systemctl is-active reddit-dashboard caddy    # both should print "active"
+sudo systemctl restart reddit-dashboard       # restart if needed
+journalctl -u reddit-dashboard -f             # view logs
+\end{lstlisting}
+
+% ---------------------------------------------------------------
+\section{Testing and Verification}
+% ---------------------------------------------------------------
+
+\begin{table}[H]
+\centering
+\small
+\caption{Tests performed.}
+\label{tab:tests}
+\begin{tabularx}{\textwidth}{@{}Xl@{}}
+\toprule
+\textbf{Test} & \textbf{Result} \\
+\midrule
+Attempts to read system files, the settings file or a web address through SQL & Blocked \\
+Multiple statements, \texttt{COPY}, \texttt{ATTACH}, \texttt{SET} and a comment-based trick & Rejected \\
+Ordinary analytical queries & Run correctly \\
+Row limit and query timeout & Enforced \\
+Repeated wrong passwords & Locked out \\
+Forged client-address header, to bypass the lockout & Ignored \\
+Starting a second collection while one is running & Refused \\
+Collection process that crashes or disappears & Reported as failed \\
+Administrator and user screens & Correct options shown \\
+Full rebuild of all tables on a copy of the data & Completed \\
+Data copied to the server (raw line counts per subreddit) & Identical \\
+Dashboard health check over HTTPS on the server & Passed \\
+Plain-English question on the deployed dashboard (post count of r/KolkataLife) & 9,196, matches Table~\ref{tab:stats} \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+The collection job tests replaced the network download with a stand-in, so they verify job
+control rather than the download itself.
+
+% ---------------------------------------------------------------
+\section{Challenges}
+% ---------------------------------------------------------------
+
+\subsection{Loss of the Original Data Source}
+The project began with BrightData's commercial API. Its free quota ran out, and the development
+network also began blocking it with certificate errors. The pipeline was moved to Arctic Shift,
+which needs no key.
+
+\subsection{Scale of r/kolkata}
+r/kolkata turned out to be many times larger than the other subreddits. Fetching comments post by
+post at that volume takes days, so recent months were given priority, which explains the gaps
+listed earlier.
+
+\subsection{Running Untrusted SQL}
+Filtering the text of a query proved insufficient. The solution was to restrict what the database
+engine itself is able to access, and to treat text filtering only as an additional layer.
+
+\subsection{Preparing a Single-User Program for a Shared Server}
+Code that worked for one person on a laptop needed changes before several people could use it:
+data paths had to be separated from code, concurrent collection jobs prevented, file writes made
+atomic, and client addresses determined correctly behind a proxy.
+
+\subsection{Server Environment}
+The server ran an older Ubuntu release whose Python was too old for the required libraries, and
+another web server already occupied port 80. A separate Python installation was used for the
+application, and Caddy was configured to use only port 443.
+
+% ---------------------------------------------------------------
+\section{Limitations and Future Work}
+\label{sec:future}
+% ---------------------------------------------------------------
+
+\subsection{Limitations}
+\begin{itemize}
+    \item Comment coverage is incomplete for several months.
+    \item Generated SQL can be syntactically valid but not match the user's intent, so results
+    should be checked against the displayed query.
+    \item Question text is sent to an external service (Gemini); the collected data is not.
+    \item Access uses shared passwords and not individual accounts.
+    \item The certificate is self-signed, so browsers show a warning.
+    \item Backups stored on the same server do not protect against disk failure.
+\end{itemize}
+
+\subsection{Future Work}
+\begin{itemize}
+    \item \textbf{Echo chamber analysis:} build user interaction networks from reply relations,
+    detect communities, and measure how often users engage across them.
+    \item \textbf{Content analysis:} topic modelling and sentiment analysis, including handling
+    of mixed Bengali and English text.
+    \item \textbf{Close comment gaps} and schedule automatic periodic updates.
+    \item \textbf{Charts in the dashboard} generated from query results.
+    \item \textbf{Individual accounts} through the institute's single sign-on, and an
+    institute-issued certificate.
+\end{itemize}
+
+% ---------------------------------------------------------------
+\section{Conclusion}
+% ---------------------------------------------------------------
+
+This project grew from a data collection script into a working system. It maintains a resumable
+dataset of 152,574 posts and 868,724 comments from five subreddits, stores it in an efficient
+partitioned format, and lets anyone on the campus network question it in plain English from a web
+browser. New communities can be added without writing code.
+
+Opening machine-generated SQL to multiple users made security central to the design, and the
+resulting layers of authentication, rate limiting and sandboxing mean that the system does not
+need to trust either the user or the language model. Deploying it on a campus server keeps the
+data local and permanent. The dataset and dashboard now provide the foundation for the analysis of
+echo chambers in city-focused online communities.
+
+% ---------------------------------------------------------------
+\section{Appendix}
+% ---------------------------------------------------------------
+
+\subsection*{A.1 Repository Structure}
+\begin{lstlisting}
+app.py                     Streamlit dashboard
+security.py                authentication, limits, SQL sandbox, audit log
+requirements.txt           Python dependencies
+deploy/                    service, HTTPS, deployment and backup files
+reddit_kolkata/
+    query_interface.py     question-to-SQL translation
+    collection_code/       collection, processing and validation scripts
+    raw/                   cached API responses (JSONL)
+    processed/             derived CSV tables and validation reports
+    parquet/               partitioned analytical dataset
+\end{lstlisting}
+
+\subsection*{A.2 Maintenance}
+\begin{table}[H]
+\centering
+\small
+\caption{Maintenance tasks.}
+\begin{tabularx}{\textwidth}{@{}lX@{}}
+\toprule
+\textbf{Task} & \textbf{Command} \\
+\midrule
+Update the deployed code & \texttt{deploy/deploy.sh}, then restart the service \\
+Back up raw data & \texttt{deploy/backup.sh} (keeps the seven most recent archives) \\
+View the security log & \texttt{tail -f \textasciitilde/reddit-data/logs/audit.log} \\
+Create a new password hash & \texttt{python security.py hash-password} \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+% ---------------------------------------------------------------
+\section{References}
+% ---------------------------------------------------------------
+
+\begin{enumerate}
+    \item Baumgartner, J., Zannettou, S., Keegan, B., Squire, M., \& Blackburn, J. (2020).
+    \textit{The Pushshift Reddit Dataset}. Proceedings of the International AAAI Conference on
+    Web and Social Media, 14, 830--839.
+    \item Heitmann, A. \textit{Arctic Shift}. \url{https://github.com/ArthurHeitmann/arctic_shift}
+    \item Raasveldt, M., \& M\"uhleisen, H. (2019). \textit{DuckDB: An Embeddable Analytical
+    Database}. Proceedings of the ACM SIGMOD International Conference on Management of Data.
+    \item DuckDB Documentation. \textit{Securing DuckDB}.
+    \url{https://duckdb.org/docs/stable/operations_manual/securing_duckdb/overview}
+    \item OWASP Foundation (2025). \textit{OWASP Top 10 for Large Language Model Applications}.
+    \url{https://owasp.org/www-project-top-10-for-large-language-model-applications/}
+    \item Google. \textit{Gemini API Documentation}. \url{https://ai.google.dev/gemini-api/docs}
+    \item Streamlit Documentation. \url{https://docs.streamlit.io/}
+    \item Caddy Documentation. \url{https://caddyserver.com/docs/}
+    \item McKinney, W. (2010). \textit{Data Structures for Statistical Computing in Python}.
+    Proceedings of the 9th Python in Science Conference, 56--61.
+\end{enumerate}
+
+\end{document}

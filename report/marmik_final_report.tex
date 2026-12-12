@@ -1,0 +1,1276 @@
+\documentclass[12pt]{article}
+
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{graphicx}
+\usepackage{geometry}
+\usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{caption}
+\usepackage{titlesec}
+\usepackage{fancyhdr}
+\usepackage{float}
+\usepackage{xcolor}
+\usepackage{listings}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning}
+\usepackage{pgfplots}
+\pgfplotsset{compat=1.17}
+\usepackage[expansion=false]{microtype}
+\usepackage{hyperref}
+
+\geometry{margin=1in}
+\setlength{\headheight}{15pt}
+\setlength{\parskip}{0.45em}
+\setlength{\parindent}{0pt}
+\emergencystretch=3em
+\sloppy
+\raggedbottom
+\hypersetup{colorlinks=true, linkcolor=black, citecolor=black, urlcolor=blue}
+
+\pagestyle{fancy}
+\fancyhf{}
+\renewcommand{\headrulewidth}{0.4pt}
+\fancyhead[L]{\small Processing and Querying Reddit Data}
+\fancyhead[R]{\small Marmik Sapovadia}
+\fancyfoot[C]{\thepage}
+
+\titleformat{\section}{\Large\bfseries}{\thesection}{0.8em}{}
+\titleformat{\subsection}{\large\bfseries}{\thesubsection}{0.8em}{}
+
+\lstset{
+    basicstyle=\ttfamily\footnotesize,
+    frame=leftline,
+    framerule=1.5pt,
+    rulecolor=\color{blue!50!black},
+    breaklines=true,
+    columns=fullflexible,
+    keepspaces=true,
+    showstringspaces=false,
+    xleftmargin=10pt
+}
+
+\newcommand{\shot}[3]{%
+\begin{figure}[H]
+\centering
+\IfFileExists{#1}{%
+    \includegraphics[width=0.8\textwidth,height=0.4\textheight,keepaspectratio]{#1}%
+}{%
+    \fbox{\parbox[c][4.5cm][c]{0.78\textwidth}{\centering
+    Add your own screenshot here:\\[0.2cm]\texttt{\detokenize{#1}}}}%
+}
+\caption{#2}
+\label{#3}
+\end{figure}}
+
+\begin{document}
+
+\begin{titlepage}
+\centering
+\vspace*{1cm}
+{\large\bfseries Design Project Report}\\[1cm]
+{\LARGE\bfseries Reddit Echo Chambers}\\[0.35cm]
+{\Large Data Processing, Validation and Natural-Language Querying}\\[1.6cm]
+\IfFileExists{bits_logo.png}{\includegraphics[width=4cm]{bits_logo.png}}{\rule{0pt}{4cm}}\\[1.6cm]
+Submitted by\\[0.2cm]
+{\large\bfseries Marmik Sapovadia}\\
+2023A7PS0057H\\[1.3cm]
+Supervised by\\[0.2cm]
+{\large\bfseries Prof. Dipanjan Chakraborty}\\
+BITS Pilani, Hyderabad Campus\\[1.3cm]
+CS F377\\[0.2cm]
+December 2026
+\vfill
+\end{titlepage}
+
+\pagenumbering{roman}
+
+\section*{Acknowledgments}
+\addcontentsline{toc}{section}{Acknowledgments}
+My thanks go first to Prof. Dipanjan Chakraborty for supervising this work and for the guidance
+given throughout the semester.
+
+I am also grateful to my project partner, Harshal Shah. The collection pipeline built by Harshal supplies
+every record that my processing code handles, and we developed the query dashboard together.
+
+\section*{Abstract}
+\addcontentsline{toc}{section}{Abstract}
+A folder of downloaded Reddit records cannot answer a question. The records are nested, repeated,
+inconsistently named, and sprinkled with placeholders where content has been deleted. This report
+covers my part of a two-person project: turning those records into tables that can be trusted,
+measuring where they cannot be trusted, and building (jointly with my teammate) an interface that
+lets someone question them in ordinary English.
+
+The processing stage flattens comment threads, normalises field names and types, removes repeated
+records, and derives per-user and per-month summaries. The output, stored in a columnar format,
+covers five communities and holds 868,724 comment rows alongside 152,574 post rows. For querying, a language model is
+given a written description of the tables, including their known flaws, and returns an SQL
+statement together with any warnings the user should read.
+
+An exploratory analysis of the three Kolkata communities shows that participation is highly
+uneven: the most active 1\% of accounts produce 31.9\% of all contributions. It also shows that
+the likelihood of an account appearing in more than one community rises steadily with how active
+it is, a pattern that any later study of echo chambers will have to control for.
+
+\clearpage
+\tableofcontents
+\clearpage
+\pagenumbering{arabic}
+
+% =================================================================
+\section{Introduction}
+% =================================================================
+An \emph{echo chamber} is usually described as a setting in which people mostly meet views that
+resemble their own. Testing whether local online communities behave this way requires knowing who
+speaks where, how often, and in response to whom. Reddit records all of this, but not in a form
+that can be counted directly.
+
+Three obstacles stand between a download and an answer.
+
+\begin{itemize}
+    \item \textbf{Structure.} Replies arrive nested inside their parent comments, and use
+    different field names from the comments that contain them.
+    \item \textbf{Trust.} The same item can be downloaded twice, authors disappear, and whole
+    months may be only partly covered without any visible sign.
+    \item \textbf{Access.} Even a clean table is closed to a social scientist who does not write
+    SQL.
+\end{itemize}
+
+My work addresses these in order. Sections~\ref{sec:tables} and~\ref{sec:quality} deal with
+structure and trust; Sections~\ref{sec:model} to~\ref{sec:examples} deal with access; and
+Section~\ref{sec:findings} reports what the data already suggests about community behaviour.
+
+% =================================================================
+\section{Team and Individual Contribution}
+% =================================================================
+This was a two-member project. Table~\ref{tab:split} records who did what, so that the scope of
+this report is unambiguous.
+
+\begin{table}[H]
+\centering
+\small
+\caption{Division of work.}
+\label{tab:split}
+\begin{tabularx}{\textwidth}{@{}lX@{}}
+\toprule
+\textbf{Responsibility} & \textbf{Work area} \\
+\midrule
+Marmik Sapovadia & Processing raw records, de-duplication, derived tables, validation and data-quality analysis \\
+Joint & Dashboard interface and natural-language querying \\
+Harshal Shah & Data collection pipeline, security controls and server deployment \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+For context only: the collector (Harshal's work) downloads posts and comments month by month from
+the Arctic Shift archive and saves each response untouched. The finished dashboard runs on a
+server on our local network, behind a password and a restricted query engine, which were also Harshal's
+responsibility. Those topics are covered in Harshal's report and are mentioned here only where my work
+depends on them.
+
+\subsection{What the Processing Stage Had to Guarantee}
+Before listing the steps, it helps to state what a finished table has to promise to whoever queries
+it. I worked towards five properties.
+
+\begin{enumerate}
+    \item \textbf{One row means one thing.} A row in the post table is one post, and a row in the
+    comment table is one comment or reply, never a bundle of them.
+    \item \textbf{No item is counted twice,} however many times it was downloaded.
+    \item \textbf{Absence is visible.} A value that was never collected stays empty. It is not
+    filled with zero, ``false'' or a guess.
+    \item \textbf{Every row can be traced} back to the line of the raw file it came from.
+    \item \textbf{Rebuilding is cheap and safe,} so that a corrected rule can be applied to all
+    past data.
+\end{enumerate}
+
+The third property deserves a word. An unknown value and a negative value look alike in a
+spreadsheet but mean different things. If a post's pinned status was never recorded, writing
+``false'' would turn a gap in our knowledge into a statement about Reddit.
+
+% =================================================================
+\section{Related Work}
+% =================================================================
+\textbf{Data cleaning.} Rahm and Do (2000) separate problems that arise within a single source,
+such as missing or duplicated values, from those that arise when sources are combined. This
+project has both, since an early batch of data came from a different provider than the rest and
+the two disagree about which fields exist.
+
+\textbf{Table design.} Wickham's (2014) idea of \emph{tidy data}, with one observation per row and
+one variable per column, guided the decision to give every reply its own row instead of leaving it
+inside its parent.
+
+\textbf{Natural-language interfaces.} Affolter et al.\ (2019) survey systems that translate
+questions into database queries and note that the difficulty lies in mapping the user's words onto
+the schema. Benchmarks such as Spider (Yu et al., 2018) measure this across unfamiliar databases.
+We did not train a model. Instead, effort went into describing our one database carefully to a
+general model.
+
+\textbf{Echo chambers.} Cinelli et al.\ (2021) compare several platforms and find that the degree
+of clustering among like-minded users differs considerably between them, Reddit showing less of it
+than some others. This is a reason to measure rather than assume it for the communities studied
+here.
+
+% =================================================================
+\section{From Raw Records to Tables}
+\label{sec:tables}
+% =================================================================
+
+\subsection{The Processing Chain}
+
+\begin{figure}[H]
+\centering
+\begin{tikzpicture}[
+    stage/.style={draw=blue!50!black, thick, align=center, text width=2.45cm,
+                  minimum height=1.35cm, font=\small},
+    flow/.style={-{Latex[length=2.5mm]}, thick, blue!50!black},
+    node distance=0.75cm
+]
+\node[stage] (raw) {Saved raw records};
+\node[stage, right=of raw] (norm) {Rename and flatten};
+\node[stage, right=of norm] (dedup) {Remove repeats};
+\node[stage, right=of dedup] (derive) {Derive summaries};
+\node[stage, below=0.9cm of dedup] (check) {Validation report};
+\node[stage, below=0.9cm of derive] (col) {Columnar copy};
+\draw[flow] (raw) -- (norm);
+\draw[flow] (norm) -- (dedup);
+\draw[flow] (dedup) -- (derive);
+\draw[flow] (dedup) -- (check);
+\draw[flow] (derive) -- (col);
+\end{tikzpicture}
+\caption{Stages between a downloaded record and a queryable table.}
+\label{fig:chain}
+\end{figure}
+
+A rule I kept throughout is that the raw files are never modified. Every table can be thrown away
+and rebuilt from them, so a mistake in processing costs only the time of another run.
+
+\subsection{Mapping Post Fields}
+A raw post uses the vocabulary of whichever service supplied it. The processor translates it into a
+fixed list of 25 columns. Table~\ref{tab:map} shows the translations that involve more than copying
+a value.
+\begin{table}[H]
+\centering
+\small
+\caption{Selected post columns and how each is obtained.}
+\label{tab:map}
+\begin{tabularx}{\textwidth}{@{}lX@{}}
+\toprule
+\textbf{Column} & \textbf{Rule} \\
+\midrule
+\texttt{author} & Taken from \texttt{user\_posted}; left empty if it is a deletion placeholder \\
+\texttt{post\_text} & \texttt{description}, falling back to \texttt{description\_markdown} \\
+\texttt{flair} & Taken from the raw \texttt{tag} field \\
+\texttt{score} & Taken from \texttt{num\_upvotes} \\
+\texttt{post\_type} & Inferred: video if videos are attached, else image, else link, else text \\
+\texttt{external\_url} & First entry of the embedded links, if there is one \\
+\texttt{external\_domain} & Host name parsed from the external link \\
+\texttt{is\_crosspost} & Set only when the raw record carries parent-post information \\
+\texttt{is\_stickied} & The post's own flag, or membership of the community's pinned list \\
+\texttt{raw\_json\_path} & Raw file name and line number \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+Two data providers have contributed to the raw files over the life of the project. Rather than
+writing two processors, one function reads each key defensively: a key that a provider does not
+supply simply produces an empty value. This keeps a single definition of every column.
+
+Cross-posts need one further step. Besides marking the post, the processor writes a separate
+\texttt{crossposts} table with one row per relationship, holding the identifier, community, author,
+address and date of the original. Keeping this apart avoids adding several columns that would be
+empty for about 98\% of posts.
+
+\subsection{Flattening Comment Threads}
+A top-level comment carries a list of its replies. The two kinds of object do not share
+vocabulary: the author of a comment is stored in one field and the author of a reply in another,
+and the same is true of the text, identifier and date. The processor maps both onto a single set
+of columns and records two things that the nesting used to express implicitly: a \texttt{depth}
+of 0 or 1, and a \texttt{parent\_id} pointing to either the post or the comment above. Of the
+868,724 rows produced, 587,596 are top-level comments and 281,128 are replies.
+
+Identifiers are prefixed by kind (\texttt{t3\_} for posts, \texttt{t1\_} for comments), so that a
+parent reference can be interpreted without looking anything up.
+
+Table~\ref{tab:reply} sets the two vocabularies side by side. A processor that read only the first
+column would silently produce replies with no author and no text.
+
+\begin{table}[H]
+\centering
+\small
+\caption{Raw field names for a top-level comment and for a reply.}
+\label{tab:reply}
+\begin{tabular}{@{}lll@{}}
+\toprule
+\textbf{Output column} & \textbf{In a comment} & \textbf{In a reply} \\
+\midrule
+\texttt{comment\_id} & \texttt{comment\_id} & \texttt{reply\_id} \\
+\texttt{author} & \texttt{user\_posted} & \texttt{user\_replying} \\
+\texttt{comment\_text} & \texttt{comment} & \texttt{reply} \\
+\texttt{date\_posted} & \texttt{date\_posted} & \texttt{date\_of\_reply} \\
+\texttt{parent\_id} & the post & the comment above \\
+\texttt{depth} & 0 & 1 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The following invented record shows the transformation. One nested object goes in:
+
+\begin{lstlisting}
+{"comment_id": "aaa", "post_id": "p1", "user_posted": "user_one",
+ "comment": "Is the new line open?",
+ "replies": [{"reply_id": "bbb", "user_replying": "user_two",
+              "reply": "Yes, since Monday."}]}
+\end{lstlisting}
+
+and two flat rows come out:
+
+\begin{center}
+\small
+\begin{tabular}{@{}llllc@{}}
+\toprule
+\textbf{comment\_id} & \textbf{parent\_id} & \textbf{post\_id} & \textbf{author} & \textbf{depth} \\
+\midrule
+t1\_aaa & t3\_p1 & t3\_p1 & user\_one & 0 \\
+t1\_bbb & t1\_aaa & t3\_p1 & user\_two & 1 \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+The reply inherits the post identifier from its parent, so all discussion under a post can be
+gathered with a single condition, without walking the tree.
+
+\subsection{Deleted and Removed Content}
+Reddit does not erase a deleted item. It replaces the text or author with a placeholder such as
+\texttt{[deleted]} or \texttt{[removed]}. Left alone, these placeholders would be counted as if
+they were real usernames, and ``\texttt{[deleted]}'' would appear to be the most prolific person
+in the city. The processor sets such authors to empty and raises separate \texttt{is\_deleted} and
+\texttt{is\_removed} flags, keeping the distinction between an author's choice and a moderator's.
+
+The test itself is deliberately strict. The text is trimmed, lower-cased and compared with the
+whole placeholder:
+
+\begin{lstlisting}[language=Python]
+_DELETED_SENTINELS = {"[deleted]", "[ deleted ]"}
+_REMOVED_SENTINELS = {"[removed]", "[ removed ]"}
+
+def is_deleted_or_removed_text(text):
+    if text is None:
+        return False, False
+    normalized = text.strip().lower()
+    return (normalized in _DELETED_SENTINELS,
+            normalized in _REMOVED_SENTINELS)
+\end{lstlisting}
+
+Matching only the whole string means that a person who writes ``my account got [removed]'' is not
+mistaken for a removed comment. The cost is that a placeholder with extra wording around it would
+be missed. For a post, the author, title and body are all tested, because a removal most often
+shows up in the body while the title survives.
+
+\subsection{Removing Repeats}
+Collection runs overlap by design, so some items are downloaded more than once. Rows are grouped
+by Reddit's identifier and only the copy collected most recently is kept, on the reasoning that it
+carries the latest score and deletion status. The validation step then searches the output for
+repeated identifiers again, independently. In the current dataset it finds none.
+
+In code the rule is two lines:
+
+\begin{lstlisting}[language=Python]
+df = df.sort_values(["collected_at"])
+df = df.drop_duplicates(subset=["comment_id"], keep="last")
+\end{lstlisting}
+
+A missing collection time is replaced with an empty string first, which sorts before any real
+timestamp, so a dated copy always wins over an undated one.
+
+\subsection{Derived Summaries}
+Two tables answer common questions without repeating heavy computation. The \texttt{users} table
+holds one row per account, recording how many posts and comments it made in every community, as well
+as when it was first and last observed. The \texttt{monthly\_activity} table holds, for each community and month, the
+number of posts, comments, active accounts and accounts never seen before. Its columns are
+generated from whichever communities are present, so adding a community needs no code change.
+
+Building the user table is a reshaping problem. Posts and comments are stacked into one long list
+of (account, community, kind, date); this is counted and then pivoted so that each community
+contributes two columns. Accounts with no known author are dropped here, which is why the user
+table can be smaller than the number of distinct rows might suggest.
+
+One definition needs care. An account is ``new'' in a month if that month is the first in which it
+appears \emph{anywhere} in our data. Someone who has posted in r/kolkata for a year and then
+arrives in r/KolkataLife is therefore not counted as new. And because collection starts in April
+2025, every account seen that month is new by construction.
+
+\subsection{Columnar Storage and a Type Problem}
+The final copy is written in Parquet, split into one file per community and month. This exposed a
+subtle fault. In a month where a particular column happened to be entirely empty, the writer
+guessed its type as ``null'', while other months typed the same column as text. Each file was
+valid on its own, but reading them together failed. The fix was to assign every column an explicit
+type before writing instead of letting it be inferred from the contents.
+
+The conversion therefore handles columns in four groups: timestamps are parsed as UTC; counts
+become integers that may be empty; flags become true, false or empty; and everything else is
+declared as text.
+
+\begin{lstlisting}[language=Python]
+for col in cfg["timestamp_columns"]:
+    df[col] = pd.to_datetime(df[col], utc=True, errors="coerce")
+for col in cfg["int_columns"]:
+    df[col] = pd.to_numeric(df[col], errors="coerce").astype("Int64")
+for col in cfg["bool_columns"]:
+    df[col] = df[col].map(mapping).astype("boolean")
+for col in remaining_columns:
+    df[col] = df[col].astype("string")
+\end{lstlisting}
+
+\subsection{Rewriting Only What Changed}
+There is one file for each community and month, and most of them do not change between runs. For
+each file the converter computes a fingerprint, a SHA-256 digest of every row's identifier and
+collection time, and stores it with the row count in a manifest. If both match on the next run, the
+file is left alone. Adding a new community therefore does not rewrite the history of the others.
+
+Each file is first written under a temporary name and then renamed over the old one. A reader sees
+either the old file or the new one, never half of each. This matters because the dashboard may be
+answering a question while new data is being processed.
+
+% =================================================================
+\section{Data Quality Analysis}
+\label{sec:quality}
+% =================================================================
+
+\subsection{Size of Each Community}
+\begin{table}[H]
+\centering
+\small
+\caption{Rows per community and share flagged as deleted or removed.}
+\label{tab:quality}
+\begin{tabular}{@{}lrrrr@{}}
+\toprule
+ & \multicolumn{2}{c}{\textbf{Posts}} & \multicolumn{2}{c}{\textbf{Comments}} \\
+\cmidrule(lr){2-3}\cmidrule(l){4-5}
+\textbf{Community} & \textbf{Rows} & \textbf{Lost (\%)} & \textbf{Rows} & \textbf{Lost (\%)} \\
+\midrule
+r/kolkata     & 105,957 & 14.0 & 570,693 & 6.9 \\
+r/hyderabad   & 21,455  & 17.4 & 48,957  & 3.0 \\
+r/KolkataCity & 15,843  & 8.4  & 196,758 & 11.0 \\
+r/KolkataLife & 9,196   & 5.9  & 52,005  & 2.4 \\
+r/duckdb      & 123     & 11.4 & 311     & 3.2 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The loss rates differ by more than a factor of four between communities. Any comparison of what
+people say in them is therefore also, partly, a comparison of how strictly they are moderated.
+r/KolkataCity stands out for losing a larger share of its comments than of its posts.
+
+\subsection{Missing Fields}
+Across all posts, 1.1\% have no author, 1.1\% have no flair and 0.9\% have no upvote ratio. A far
+larger share, 20.4\%, have no body text, which is expected where the title says everything or the
+post is an image. Text analysis should therefore combine title and body. A further 20,267
+comments (2.3\%) come from the AutoModerator bot and are excluded from the behavioural analysis in
+Section~\ref{sec:findings}.
+
+\subsection{Uneven Comment Coverage}
+Coverage over time is the most serious limitation. Figure~\ref{fig:coverage} divides comments by
+posts for each month in r/kolkata. A real community does not stop replying for half a year, so
+the collapse is a gap in collection.
+
+\begin{figure}[H]
+\centering
+\begin{tikzpicture}
+\begin{axis}[
+    ybar, bar width=7pt,
+    width=\textwidth, height=6.2cm,
+    ylabel={Comments per post},
+    xmin=0.3, xmax=20.7, ymin=0,
+    xtick={1,4,7,10,13,16,19},
+    xticklabels={Apr 25, Jul 25, Oct 25, Jan 26, Apr 26, Jul 26, Oct 26},
+    ymajorgrids=true, grid style={black!10},
+]
+\addplot[fill=blue!50!black, draw=none] coordinates {
+(1,9.59)(2,7.66)(3,4.70)(4,0.06)(5,0.03)(6,0.02)(7,0.02)(8,0.02)(9,0.01)(10,7.47)
+(11,8.37)(12,8.78)(13,9.18)(14,9.59)(15,8.86)(16,8.72)(17,15.04)(18,8.61)(19,0.01)(20,0.00)};
+\end{axis}
+\end{tikzpicture}
+\caption{Comments per post in r/kolkata by month. Values near zero indicate months where comments
+were not collected.}
+\label{fig:coverage}
+\end{figure}
+
+This chart is the reason the query interface is told about gaps in advance: a question such as
+``which month had the least discussion?'' would otherwise receive a confident and wrong answer.
+
+\subsection{A Month That Looks Too Good}
+Figure~\ref{fig:coverage} also has a spike, at August 2026, with about 15 comments per post. It is
+tempting to read this as an unusually lively month. The post counts say otherwise: r/kolkata has
+1,005 posts that month against 7,414 in July and 6,564 in September. The comments are not more
+plentiful; the posts are missing, which shrinks the denominator. None of the August posts is
+flagged as deleted or removed either, against 12.9\% in July, which suggests that this month's
+records differ in origin from their neighbours. A study of monthly trends should exclude it until
+it has been collected again.
+
+\subsection{Deleted by the Author or Removed by a Moderator}
+\begin{table}[H]
+\centering
+\small
+\caption{Posts flagged as deleted, removed, or both.}
+\begin{tabular}{@{}lrrr@{}}
+\toprule
+\textbf{Community} & \textbf{Deleted} & \textbf{Removed} & \textbf{Both} \\
+\midrule
+r/kolkata & 1,099 & 14,235 & 452 \\
+r/hyderabad & 130 & 3,648 & 54 \\
+r/KolkataCity & 311 & 1,097 & 75 \\
+r/KolkataLife & 104 & 455 & 15 \\
+r/duckdb & 0 & 14 & 0 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Removals outnumber deletions in every community, by roughly thirteen to one in r/kolkata. What is
+missing from the dataset is therefore mainly what moderators and filters took out, and not what
+people thought better of. For an echo-chamber study this is relevant, since moderation shapes which
+views remain visible.
+
+\subsection{Columns That Should Not Be Used}
+Some columns exist in the schema but hold almost nothing. Listing them is as useful as listing the
+good ones.
+\begin{table}[H]
+\centering
+\small
+\caption{Share of empty values in sparse post columns.}
+\begin{tabular}{@{}lrl@{}}
+\toprule
+\textbf{Column} & \textbf{Empty (\%)} & \textbf{Consequence} \\
+\midrule
+\texttt{external\_url} & 100.0 & Linked sites cannot be studied \\
+\texttt{post\_karma} & 99.1 & Author reputation is unavailable \\
+\texttt{is\_crosspost} & 97.9 & Empty means ``not known to be one'' \\
+\texttt{is\_stickied} & 68.7 & Pinned posts cannot be filtered reliably \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The \texttt{post\_type} column is a subtler case. It is never empty, but it labels 105,400 of the
+105,957 posts in r/kolkata as text, and every post in r/KolkataCity and r/KolkataLife. This follows
+from the inference rule: when a record carries no list of photos, videos or links, the rule falls
+through to ``text''. The column therefore should not be used to compare kinds of content. This is a
+fault in my own processing rule, and fixing it needs a different source field.
+
+In the comment table, \texttt{author} is empty in 7.3\% of rows, and \texttt{is\_mod} and
+\texttt{num\_replies} in 32.4\%, because reply records do not carry a moderator flag.
+
+\subsection{Checks Run on the Finished Tables}
+There are two validators. The first reads the processed tables and the collection log. The second
+reads the Parquet copy and confirms that the conversion lost nothing: it compares row counts with
+the source files, looks for empty or repeated identifiers and for dates before April 2025 or in the
+future, and checks that every comment points to a post that exists.
+\begin{table}[H]
+\centering
+\small
+\caption{Integrity checks on the current data.}
+\begin{tabular}{@{}lr@{}}
+\toprule
+\textbf{Check} & \textbf{Result} \\
+\midrule
+Post rows & 152,574 \\
+Comment rows & 868,724 \\
+Repeated post identifiers & 0 \\
+Repeated comment identifiers & 0 \\
+Comments whose post is absent & 1 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The single orphaned comment is in r/kolkata: its post was apparently gone from Reddit by the time
+posts were collected. One row in 868,724 has no practical effect, but it is why a query that must
+keep every comment should use a left join.
+
+The reverse situation is common. Table~\ref{tab:nocomm} counts posts for which no comment was
+collected. Some of these truly received none, but the large figures for r/hyderabad, where comment
+collection was never run for most months, reflect coverage.
+
+\begin{table}[H]
+\centering
+\small
+\caption{Posts with no collected comment.}
+\label{tab:nocomm}
+\begin{tabular}{@{}lrr@{}}
+\toprule
+\textbf{Community} & \textbf{Posts} & \textbf{Share of posts (\%)} \\
+\midrule
+r/hyderabad & 16,841 & 78.5 \\
+r/kolkata & 64,092 & 60.5 \\
+r/duckdb & 55 & 44.7 \\
+r/KolkataLife & 3,101 & 33.7 \\
+r/KolkataCity & 1,289 & 8.1 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{What the Validation Report Contains}
+Each run writes a machine-readable report giving, per community, row counts, distinct authors, the
+earliest and latest post, cross-posts, deleted items, and every month not marked complete. It also
+lists repeated identifiers. I treat the list of incomplete months as part of the data rather than
+as an error log.
+
+% =================================================================
+\section{Describing the Data to a Language Model}
+\label{sec:model}
+% =================================================================
+The model never sees any Reddit content. It receives the user's question and a set of
+instructions, and its only job is to write a query.
+
+\subsection{Five Views}
+Whatever the model writes has to run against something. The database engine, DuckDB, reads the
+files in place and presents them as five views: \texttt{posts} and \texttt{comments} over the
+Parquet files, and \texttt{crossposts}, \texttt{users} and \texttt{monthly\_activity} over CSV
+files. The community and month of a Parquet row are not stored inside the file; they are recovered
+from folder names such as \texttt{subreddit=kolkata/month=2025-04}. A query restricted to one month
+can then skip every other folder.
+
+\begin{figure}[H]
+\centering
+\begin{tikzpicture}[
+    box/.style={draw=blue!50!black, thick, align=center, text width=2.7cm, minimum height=1.2cm, font=\small},
+    flow/.style={-{Latex[length=2.5mm]}, thick, blue!50!black}, node distance=0.9cm]
+\node[box] (q) {Question in English};
+\node[box, right=of q] (m) {Language model};
+\node[box, right=of m] (v) {Check that it only reads};
+\node[box, below=1cm of v] (d) {DuckDB views};
+\node[box, left=of d] (r) {Query, notes and table on screen};
+\node[box, above=1cm of m] (doc) {Schema document and caveats};
+\draw[flow] (q) -- (m);
+\draw[flow] (doc) -- (m);
+\draw[flow] (m) -- (v);
+\draw[flow] (v) -- (d);
+\draw[flow] (d) -- (r);
+\end{tikzpicture}
+\caption{Path of a question from the text box to the result.}
+\end{figure}
+
+\subsection{What Goes Into the Instructions}
+\begin{enumerate}
+    \item A statement of the task and the rule that exactly one read-only query is allowed.
+    \item A written schema document, explaining every column in plain language, including what an
+    empty value means.
+    \item A section of known caveats, such as the coverage gap above, which the model is told to
+    treat as binding.
+    \item The list of communities currently on disk, read at the moment of the request, so that a
+    newly added community is immediately known.
+\end{enumerate}
+
+Writing the schema document turned out to matter more than adjusting the instructions around it.
+A column named \texttt{depth} means nothing on its own; a sentence saying that it only ever takes
+the values 0 and 1 prevents the model from writing queries that silently return nothing.
+
+\subsection{Examples of Entries in the Document}
+Table~\ref{tab:doc} shows the kind of sentence the document contains and the mistake each one is
+meant to prevent.
+
+\begin{table}[H]
+\centering
+\small
+\caption{Documentation sentences and the errors they guard against.}
+\label{tab:doc}
+\begin{tabularx}{\textwidth}{@{}XX@{}}
+\toprule
+\textbf{What the model is told} & \textbf{Mistake avoided} \\
+\midrule
+An empty pinned flag means unknown, not ``not pinned'' & Counting unknown posts as unpinned \\
+Reply depth is only ever 0 or 1 & Searching for deep threads and reporting that none exist \\
+Comments for r/kolkata from July to December 2025 are not usable & Reporting a collapse in discussion \\
+One comment has no matching post & Losing rows through an inner join \\
+An empty upvote ratio means the field was unavailable & Treating the post as having no votes \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\subsection{The Weakness of Hand-Written Caveats}
+The document is written by hand, while the data keeps growing. It currently states that
+r/KolkataLife has 8,966 posts, but the tables now hold 9,196. A number that was right when written
+has become wrong, and the model has no way to know. Descriptions of structure (what a column means)
+age well; counts do not, and should be generated from the validation report instead.
+
+The community list is already handled this way. It is read from disk for every request and appended
+to the instructions with a statement that it overrides any names mentioned earlier.
+
+\subsection{A Fixed Shape for the Reply}
+The model is required to answer with two fields, \texttt{sql} and \texttt{notes}. This avoids
+extracting code from conversational text, and gives warnings a place of their own where the
+interface can display them prominently.
+
+The shape is declared to the model service as a schema, with both fields required:
+
+\begin{lstlisting}[language=Python]
+_RESPONSE_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "sql":   {"type": "string"},
+        "notes": {"type": "string"},
+    },
+    "required": ["sql", "notes"],
+}
+\end{lstlisting}
+
+An empty \texttt{notes} string means there is nothing to warn about, and the interface then shows
+no warning box. The model used is a small, fast one (\texttt{gemini-flash-lite-latest}), which is
+adequate because the schema document does most of the work.
+
+\subsection{When Things Go Wrong}
+\begin{table}[H]
+\centering
+\small
+\caption{Handling of failures in the translation step.}
+\begin{tabularx}{\textwidth}{@{}lX@{}}
+\toprule
+\textbf{Situation} & \textbf{Response} \\
+\midrule
+Service busy or rate limited & Up to three further attempts, after 2, 5 and 10 seconds \\
+Dropped connection & Retried in the same way \\
+Request refused by the model & Reported to the user without retrying \\
+Reply is empty or malformed & A short error message; details are logged \\
+Query is not permitted & Rejected before it reaches the database \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+% =================================================================
+\section{Designing the Dashboard}
+% =================================================================
+We built the interface in Streamlit, which let both of us work in Python without a separate front
+end. The design aim was that a first-time visitor should get an answer without reading any
+instructions.
+
+\subsection{One Page, Top to Bottom}
+After signing in, the visitor sees a one-line explanation, a panel of example questions, a text
+box and a single button. Choosing an example fills the box, which shows the kind of phrasing that
+works. The answer appears directly underneath in a fixed order: the query, then any warning, then
+the table.
+
+\subsection{Why the Query Is Shown}
+Hiding the SQL would look cleaner but would ask the user to trust it blindly. A wrong answer from
+this system usually comes from a reasonable query that answers a slightly different question, for
+example counting posts when the user meant authors. Showing the query makes that visible. Nielsen
+(1994) lists visibility of what the system is doing among the basic requirements of a usable
+interface, and this is the same idea applied to generated code.
+
+\subsection{Keeping the Page Current}
+The database connection is reused between questions for speed, which creates a risk of showing old
+data after a new community is collected. The connection is therefore tied to the modification
+times of the data files: when they change, the next question opens a fresh one. The \texttt{users}
+table gains new columns with each community, so without this step older sessions would fail
+outright.
+
+\subsection{Long-Running Collection}
+Adding a community takes far longer than a web request should. The interface starts it as a
+separate background process and shows its state from a small status file. Because the state lives
+on disk, closing the browser does not lose it. This feature is offered only to administrators.
+
+\subsection{The Interface in Use}
+Figure~\ref{fig:home} shows the page a visitor starts from. The four suggested questions were
+chosen to cover different shapes of answer: totals per community, a ranked list, a comparison over
+months, and an overlap between two communities. A character counter under the box makes the
+500-character limit visible before it is reached.
+
+\shot{images/home.png}{Starting page with the example questions opened and a question typed.}{fig:home}
+
+Figure~\ref{fig:answer} shows the result of that question. The generated query is short enough to
+check at a glance: it counts rows of \texttt{posts} for one community. The blue box is the
+\texttt{notes} field. Here the model has picked up, from the schema document, that November 2026 was
+only partly collected for this community, and says so without being asked. The table below gives
+9,196, which agrees with the validation report.
+
+\shot{images/query.png}{An answered question, with the generated query, the warning and the result.}{fig:answer}
+
+Figure~\ref{fig:add} shows the panel for requesting a new community. The text above the box says
+what will happen before the button is pressed, including how much history will be fetched, because
+the action takes a long time and cannot be judged from the button's label alone.
+
+\shot{images/add_subreddit.png}{Panel for adding a community.}{fig:add}
+
+\subsection{Reaching the Dashboard}
+From any device on the same network, open \url{https://172.16.88.100}, accept the browser's
+certificate notice, and sign in with the password supplied by the project team.
+
+% =================================================================
+\section{Worked Examples}
+\label{sec:examples}
+% =================================================================
+The queries below were written to check that the tables support realistic questions, and were run
+directly against the dataset.
+
+\subsection{How often is the metro discussed?}
+\begin{lstlisting}[language=SQL]
+SELECT subreddit, COUNT(*) AS mentions
+FROM posts
+WHERE subreddit LIKE 'kolkata%'
+  AND (lower(title) LIKE '%metro%' OR lower(post_text) LIKE '%metro%')
+GROUP BY subreddit
+ORDER BY mentions DESC;
+\end{lstlisting}
+r/kolkata has 2,462 such posts (2.32\% of its posts), r/KolkataLife 147 (1.60\%) and
+r/KolkataCity 182 (1.15\%). Counting both title and body follows from the missing-text finding
+above.
+
+\subsection{Which community generates the most discussion per post?}
+\begin{lstlisting}[language=SQL]
+SELECT subreddit,
+       round(avg(num_comments), 1) AS mean_replies,
+       median(num_comments)        AS median_replies
+FROM posts
+WHERE subreddit LIKE 'kolkata%'
+GROUP BY subreddit;
+\end{lstlisting}
+
+\begin{table}[H]
+\centering
+\small
+\caption{Replies per post.}
+\label{tab:replies}
+\begin{tabular}{@{}lrrr@{}}
+\toprule
+\textbf{Community} & \textbf{Mean} & \textbf{Median} & \textbf{Posts with no reply (\%)} \\
+\midrule
+r/KolkataCity & 15.8 & 4 & 7.9 \\
+r/kolkata     & 11.5 & 2 & 34.8 \\
+r/KolkataLife & 6.9  & 1 & 36.8 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Although much smaller, r/KolkataCity is the most conversational: fewer than one post in twelve
+goes unanswered. The wide gap between mean and median shows that a few very large threads dominate
+the average. These figures use the reply count reported by Reddit, so they are not affected by the
+comment-collection gap.
+
+\clearpage
+\subsection{What do people post about?}
+\begin{lstlisting}[language=SQL]
+SELECT flair, COUNT(*) AS posts
+FROM posts
+WHERE subreddit = 'kolkata' AND flair <> ''
+GROUP BY flair
+ORDER BY posts DESC
+LIMIT 5;
+\end{lstlisting}
+The leading labels in r/kolkata are General Discussion (17,123), Miscellaneous (13,668), Politics
+(6,537), Daily Experience (6,086) and Food and Beverage (5,071). The labels are bilingual, in
+English and Bengali, which a text search must allow for.
+
+\subsection{Does the Way of Searching Change the Answer?}
+The first example matched ``metro'' anywhere inside a word, so it also counts words such as
+``metropolitan''. Matching the whole word only gives a smaller figure:
+
+\begin{lstlisting}[language=SQL]
+SELECT subreddit, COUNT(*) AS mentions
+FROM posts
+WHERE regexp_matches(lower(coalesce(title,'') || ' ' ||
+                           coalesce(post_text,'')), '\bmetro\b')
+GROUP BY subreddit;
+\end{lstlisting}
+
+\begin{center}
+\small
+\begin{tabular}{@{}lrr@{}}
+\toprule
+\textbf{Community} & \textbf{Any substring} & \textbf{Whole word} \\
+\midrule
+r/kolkata & 2,462 & 2,299 \\
+r/KolkataCity & 182 & 168 \\
+r/KolkataLife & 147 & 134 \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+Both are defensible answers to ``how often is the metro discussed''. This is the practical reason
+for showing the query: the reader can see which of the two was counted.
+
+\subsection{Is There a Season to What People Discuss?}
+Counting the share of posts that mention \emph{puja} or \emph{pujo} in each month gives
+Figure~\ref{fig:puja}.
+
+\begin{figure}[H]
+\centering
+\begin{tikzpicture}
+\begin{axis}[
+    width=\textwidth, height=6.2cm, ylabel={Share of posts (\%)},
+    xmin=0.5, xmax=21.5, ymin=0, xtick={1,4,7,10,13,16,19},
+    xticklabels={Apr 25, Jul 25, Oct 25, Jan 26, Apr 26, Jul 26, Oct 26},
+    ymajorgrids=true, grid style={black!10},
+]
+\addplot[blue!50!black, thick, mark=*, mark size=1.6pt] coordinates {
+(1,0.71)(2,0.49)(3,0.87)(4,1.41)(5,2.90)(6,13.22)(7,8.19)(8,0.72)(9,0.62)(10,2.22)(11,0.44)
+(12,0.43)(13,0.33)(14,0.46)(15,0.70)(16,0.90)(17,2.42)(18,7.45)(19,15.98)(20,3.97)(21,0.34)};
+\end{axis}
+\end{tikzpicture}
+\caption{Share of posts in the three Kolkata communities mentioning puja or pujo.}
+\label{fig:puja}
+\end{figure}
+
+The two large peaks, 13.2\% in September 2025 and 16.0\% in October 2026, fall in the Durga Puja
+season, which moves with the lunar calendar. This is a useful sanity check on the whole chain: a
+pattern known in advance from life in the city appears in the processed tables without any
+adjustment. December 2026 covers only a few days and should not be read as a trend.
+
+\subsection{How Much of the Text Is in Bengali?}
+\begin{lstlisting}[language=SQL]
+SELECT subreddit,
+       100 * avg(regexp_matches(
+           coalesce(title,'') || ' ' || coalesce(post_text,''),
+           '[\x{0980}-\x{09FF}]')::int) AS bengali_pct
+FROM posts
+GROUP BY subreddit;
+\end{lstlisting}
+The pattern looks for any character in the Bengali script. It is found in 10.4\% of posts in
+r/KolkataCity, 8.3\% in r/KolkataLife and 6.7\% in r/kolkata, and in none in r/hyderabad or
+r/duckdb. Bengali written in Latin letters is not detected, so these are lower bounds. An English
+keyword search will miss part of the conversation.
+
+% =================================================================
+\section{Exploratory Findings on Community Behaviour}
+\label{sec:findings}
+% =================================================================
+This section covers the three Kolkata communities, counting posts and comments together and
+excluding the AutoModerator bot: 109,224 accounts and 868,239 contributions.
+
+\subsection{Growth Over Time}
+Figure~\ref{fig:active} plots the number of distinct accounts active in each full month.
+
+\begin{figure}[H]
+\centering
+\begin{tikzpicture}
+\begin{axis}[
+    ybar, bar width=7pt, width=\textwidth, height=6.2cm, ylabel={Active accounts (thousands)},
+    xmin=0.3, xmax=20.7, ymin=0, xtick={1,4,7,10,13,16,19},
+    xticklabels={Apr 25, Jul 25, Oct 25, Jan 26, Apr 26, Jul 26, Oct 26},
+    ymajorgrids=true, grid style={black!10},
+]
+\addplot[fill=blue!50!black, draw=none] coordinates {
+(1,1.89)(2,8.30)(3,7.71)(4,4.26)(5,5.37)(6,6.47)(7,5.21)(8,5.06)(9,7.81)(10,12.98)
+(11,13.29)(12,14.29)(13,17.15)(14,23.01)(15,17.68)(16,21.70)(17,12.60)(18,15.99)(19,8.79)(20,6.70)};
+\end{axis}
+\end{tikzpicture}
+\caption{Distinct accounts posting or commenting each month, April 2025 to November 2026.}
+\label{fig:active}
+\end{figure}
+
+The shape owes as much to collection as to behaviour. The low stretch in the second half of 2025
+and the fall after September 2026 coincide with the months in Figure~\ref{fig:coverage} where
+comments are nearly absent, and commenters are most of the active accounts. May 2026 is the busiest
+month with 23,010 accounts.
+
+\subsection{Activity Is Concentrated}
+The most active 1\% of accounts produce 31.9\% of all contributions, and the most active 10\%
+produce 71.4\%. Meanwhile 53,241 accounts, nearly half, appear exactly once. Any statement about
+``what users think'' is mostly a statement about a small group unless accounts are weighted
+equally.
+
+\subsection{Heavy Users Cross Boundaries}
+
+\begin{figure}[H]
+\centering
+\begin{tikzpicture}
+\begin{axis}[
+    ybar, bar width=26pt,
+    width=0.85\textwidth, height=6.5cm,
+    ylabel={Active in 2 or more communities (\%)},
+    xlabel={Total contributions by the account},
+    symbolic x coords={1,2--5,6--20,21--100,over 100},
+    xtick=data, ymin=0, ymax=100,
+    nodes near coords,
+    nodes near coords style={font=\small},
+    enlarge x limits=0.12,
+]
+\addplot[fill=blue!50!black, draw=none] coordinates {
+(1,0) (2--5,22.3) (6--20,45.8) (21--100,69.0) (over 100,84.6)};
+\end{axis}
+\end{tikzpicture}
+\caption{Share of accounts present in more than one community, by activity level. An account with
+a single contribution can only be in one, so the first value is zero by definition.}
+\label{fig:cross}
+\end{figure}
+
+\begin{table}[H]
+\centering
+\small
+\caption{Accounts and contributions by activity level.}
+\begin{tabular}{@{}lrr@{}}
+\toprule
+\textbf{Contributions} & \textbf{Accounts} & \textbf{Items written} \\
+\midrule
+1 & 53,241 & 53,241 \\
+2 to 5 & 33,587 & 96,226 \\
+6 to 20 & 14,766 & 153,771 \\
+21 to 100 & 6,374 & 270,610 \\
+More than 100 & 1,256 & 294,391 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Which Communities Share Members}
+\begin{table}[H]
+\centering
+\small
+\caption{Accounts by the exact set of communities in which they appear.}
+\begin{tabular}{@{}lr@{}}
+\toprule
+\textbf{Communities} & \textbf{Accounts} \\
+\midrule
+r/kolkata only & 56,901 \\
+r/KolkataCity only & 28,679 \\
+r/KolkataLife only & 3,929 \\
+r/kolkata and r/KolkataCity & 8,166 \\
+r/kolkata and r/KolkataLife & 5,483 \\
+r/KolkataCity and r/KolkataLife & 1,329 \\
+All three & 4,737 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The overlap is far from symmetric once community size is considered. Of the 15,478 accounts seen in
+r/KolkataLife, 10,220 (66.0\%) also appear in r/kolkata. In the other direction, only 13.6\% of the
+75,287 accounts in r/kolkata appear in r/KolkataLife. For r/KolkataCity, 12,903 of its 42,911
+accounts (30.1\%) are also in r/kolkata. The smallest community behaves like an extension of the
+largest, while r/KolkataCity has a much more separate population. If one of the three is likely to
+form its own bubble, the membership figures point to r/KolkataCity as the first to examine.
+
+\subsection{But Most Attention Stays in One Place}
+Being present in two communities is not the same as dividing time between them. Among the 14,753
+accounts with at least ten contributions, 62.1\% make 90\% or more of them in a single community.
+So active users often visit elsewhere while keeping a clear home.
+
+\subsection{How Long Accounts Stay}
+\begin{table}[H]
+\centering
+\small
+\caption{Accounts by the number of distinct months in which they were active.}
+\begin{tabular}{@{}lrr@{}}
+\toprule
+\textbf{Months active} & \textbf{Accounts} & \textbf{Share of contributions (\%)} \\
+\midrule
+1 & 71,119 & 14.3 \\
+2 to 3 & 24,436 & 19.6 \\
+4 to 6 & 8,614 & 20.9 \\
+7 to 12 & 4,276 & 28.9 \\
+13 or more & 779 & 16.3 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Almost two thirds of accounts are seen in a single month. At the other end, the 5,055 accounts
+active in seven or more months, under 5\% of the total, write 45\% of everything. Whatever the
+communities' shared opinions are, this stable group has a large part in setting them. Gaps in
+collection shorten some apparent lifetimes, so the single-month share is an upper bound.
+
+\subsection{Content Also Travels}
+r/KolkataLife contains 3,052 cross-posts. Of these, 1,761 (about 58\%) originate in r/kolkata and
+174 in r/KolkataCity. The communities are therefore linked by shared material as well as shared
+members.
+
+\subsection{When People Write}
+Converting timestamps to Indian Standard Time and counting posts and comments by hour, for January
+to August 2026, gives Figure~\ref{fig:hour}.
+
+\begin{figure}[H]
+\centering
+\begin{tikzpicture}
+\begin{axis}[
+    ybar, bar width=6pt, width=\textwidth, height=6cm, ylabel={Contributions (thousands)},
+    xlabel={Hour of day (IST)}, xmin=-0.7, xmax=23.7, ymin=0, xtick={0,3,6,9,12,15,18,21},
+    ymajorgrids=true, grid style={black!10},
+]
+\addplot[fill=blue!50!black, draw=none] coordinates {
+(0,32.56)(1,24.28)(2,15.74)(3,9.63)(4,5.61)(5,4.49)(6,5.42)(7,9.54)(8,14.72)(9,22.88)
+(10,26.41)(11,30.38)(12,34.78)(13,32.39)(14,31.32)(15,34.14)(16,28.96)(17,26.88)(18,30.95)
+(19,32.27)(20,35.02)(21,37.59)(22,35.14)(23,35.35)};
+\end{axis}
+\end{tikzpicture}
+\caption{Posts and comments by hour of day, January to August 2026.}
+\label{fig:hour}
+\end{figure}
+
+Activity is lowest around 5 a.m. and highest around 9 p.m., more than eight times the minimum. This
+daily rhythm matches Indian waking hours, which indicates that most contributors are in or near
+that time zone, and also confirms that timestamps were converted correctly. Posting is spread
+almost evenly over the week, with between 18,138 and 18,975 posts for each weekday.
+
+\subsection{How Much People Write and How It Is Received}
+\begin{table}[H]
+\centering
+\small
+\caption{Median comment length in characters, excluding deleted, removed and bot comments.}
+\begin{tabular}{@{}lrr@{}}
+\toprule
+\textbf{Community} & \textbf{Top-level} & \textbf{Reply} \\
+\midrule
+r/kolkata & 58 & 43 \\
+r/KolkataCity & 71 & 70 \\
+r/KolkataLife & 58 & 48 \\
+r/hyderabad & 70 & 46 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Comments are short, typically a sentence or less, and replies are usually shorter still.
+r/KolkataCity is the exception, where replies are as long as the comments they answer. Together with
+its high number of replies per post (Table~\ref{tab:replies}), this suggests longer exchanges there.
+\begin{table}[H]
+\centering
+\small
+\caption{Post scores.}
+\begin{tabular}{@{}lrrr@{}}
+\toprule
+\textbf{Community} & \textbf{Median} & \textbf{90th percentile} & \textbf{Highest} \\
+\midrule
+r/kolkata & 2 & 68 & 9,240 \\
+r/KolkataCity & 6 & 205 & 6,765 \\
+r/KolkataLife & 2 & 35 & 3,608 \\
+r/hyderabad & 1 & 32 & 8,224 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Most posts receive very little attention and a few receive a great deal, so averages of score are
+misleading and medians are preferable. Between 3\% and 4\% of comments in the Kolkata communities
+have a score below zero.
+
+\subsection{Reading These Results}
+None of this establishes or rules out an echo chamber. Membership overlap says nothing about
+whether the views encountered differ, and the comment gaps affect activity counts. What it does
+provide is a baseline: later work should compare accounts of similar activity levels, since
+activity alone strongly predicts crossing between communities.
+
+% =================================================================
+\section{What I Learned}
+% =================================================================
+\textbf{Clean-looking output proves little.} Every check on identifiers passed while comment
+coverage for half a year was close to nothing. Checks on the shape of a table do not detect missing
+content; a chart of a simple ratio over time did.
+
+\textbf{Defaults make claims.} The post-type rule falls back to ``text'' when it knows nothing, and
+the result is a column that looks complete and is wrong. An empty value would have been honest.
+
+\textbf{Types should be declared.} Letting a library guess column types worked until one month
+happened to be empty.
+
+\textbf{Documentation is part of the program.} In a system where a model reads the documentation to
+write queries, an outdated sentence can change an answer in the same way a code fault would.
+
+\textbf{Users need to see the reasoning.} Showing the query and the caveats costs some screen space
+and lets a reader judge whether the answer is to the question they meant.
+
+% =================================================================
+\section{Limitations and Future Work}
+% =================================================================
+\textbf{Limitations.} Comment coverage is uneven across months. Threads are cut off after the
+first level of replies. Scores reflect the moment of collection. Deleted content cannot be
+recovered. The accuracy of generated queries has been checked by inspection, not measured against
+a labelled set of questions.
+
+\textbf{Next steps.}
+\begin{itemize}
+    \item Build a reply network and test whether its clusters follow community boundaries.
+    \item Compare topics and tone between accounts that cross communities and those that do not.
+    \item Handle mixed Bengali and English text in content analysis.
+    \item Write a set of reference questions with correct answers, to measure how often the
+    generated query is right.
+    \item Show coverage warnings automatically from the validation report, so that the written
+    caveats cannot fall out of date.
+    \item Replace the post-type rule so that unknown types are left empty, and collect August 2026
+    for r/kolkata again.
+\end{itemize}
+
+% =================================================================
+\section{Conclusion}
+% =================================================================
+My contribution was to make the collected material answerable and to be explicit about where its
+answers should be doubted. Raw records became five consistent tables with no repeated
+identifiers; their weaknesses were measured and passed on to the query interface; and the
+interface we built together lets a non-programmer ask questions while still seeing exactly what
+was computed. The early behavioural results, concentrated activity and cross-community movement
+that grows with engagement, give the echo-chamber study a concrete place to start.
+
+% =================================================================
+\section*{Appendix: Main Columns}
+\addcontentsline{toc}{section}{Appendix: Main Columns}
+% =================================================================
+\begin{table}[H]
+\centering
+\small
+\begin{tabularx}{\textwidth}{@{}lX@{}}
+\toprule
+\textbf{Table} & \textbf{Selected columns} \\
+\midrule
+\texttt{posts} & \texttt{post\_id, subreddit, month, author, title, post\_text, flair, score, num\_comments, is\_deleted, is\_removed} \\
+\texttt{comments} & \texttt{comment\_id, post\_id, parent\_id, depth, author, comment\_text, score, is\_automod} \\
+\texttt{crossposts} & \texttt{current\_post\_id, current\_subreddit, original\_post\_id, original\_subreddit} \\
+\texttt{users} & \texttt{username, total\_posts, total\_comments, first\_seen, last\_seen} \\
+\texttt{monthly\_activity} & \texttt{month, subreddit, posts, comments, unique\_active\_users, new\_users} \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\section*{Appendix: Queries Behind the Findings}
+\addcontentsline{toc}{section}{Appendix: Queries Behind the Findings}
+The behavioural figures start from one combined view of posts and comments in the Kolkata
+communities, without unknown authors or the bot:
+
+\begin{lstlisting}[language=SQL]
+CREATE VIEW activity AS
+SELECT author, subreddit, month, date_posted FROM posts
+WHERE subreddit LIKE 'kolkata%' AND author IS NOT NULL
+  AND author <> 'AutoModerator'
+UNION ALL
+SELECT author, subreddit, month, date_posted FROM comments
+WHERE subreddit LIKE 'kolkata%' AND author IS NOT NULL
+  AND author <> 'AutoModerator';
+\end{lstlisting}
+
+Accounts by the set of communities they appear in:
+
+\begin{lstlisting}[language=SQL]
+SELECT places, COUNT(*) AS accounts
+FROM (SELECT author,
+             string_agg(DISTINCT subreddit, '+' ORDER BY subreddit) AS places
+      FROM activity GROUP BY author)
+GROUP BY places ORDER BY accounts DESC;
+\end{lstlisting}
+
+Accounts by number of active months:
+
+\begin{lstlisting}[language=SQL]
+SELECT months_active, COUNT(*) AS accounts, SUM(items) AS contributions
+FROM (SELECT author, COUNT(DISTINCT month) AS months_active,
+             COUNT(*) AS items
+      FROM activity GROUP BY author)
+GROUP BY months_active ORDER BY months_active;
+\end{lstlisting}
+
+Activity by hour in Indian Standard Time, with the session time zone set to UTC:
+
+\begin{lstlisting}[language=SQL]
+SELECT hour(date_posted::timestamp + INTERVAL 330 MINUTE) AS ist_hour,
+       COUNT(*) AS contributions
+FROM activity
+WHERE month BETWEEN '2026-01' AND '2026-08'
+GROUP BY ist_hour ORDER BY ist_hour;
+\end{lstlisting}
+
+% =================================================================
+\begin{thebibliography}{9}
+\addcontentsline{toc}{section}{References}
+\bibitem{affolter} Affolter, K., Stockinger, K., \& Bernstein, A. (2019). A comparative survey of
+recent natural language interfaces for databases. \textit{The VLDB Journal}, 28, 793--819.
+\bibitem{baum} Baumgartner, J., Zannettou, S., Keegan, B., Squire, M., \& Blackburn, J. (2020).
+The Pushshift Reddit Dataset. \textit{Proceedings of ICWSM}, 14, 830--839.
+\bibitem{cinelli} Cinelli, M., De Francisci Morales, G., Galeazzi, A., Quattrociocchi, W., \&
+Starnini, M. (2021). The echo chamber effect on social media. \textit{Proceedings of the National
+Academy of Sciences}, 118(9).
+\bibitem{nielsen} Nielsen, J. (1994). \textit{Usability Engineering}. Morgan Kaufmann.
+\bibitem{rahm} Rahm, E., \& Do, H. H. (2000). Data cleaning: Problems and current approaches.
+\textit{IEEE Data Engineering Bulletin}, 23(4), 3--13.
+\bibitem{wickham} Wickham, H. (2014). Tidy data. \textit{Journal of Statistical Software}, 59(10).
+\bibitem{yu} Yu, T., et al. (2018). Spider: A large-scale human-labeled dataset for complex and
+cross-domain semantic parsing and Text-to-SQL task. \textit{Proceedings of EMNLP}.
+\end{thebibliography}
+
+\end{document}
